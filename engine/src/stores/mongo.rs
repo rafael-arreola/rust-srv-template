@@ -239,9 +239,7 @@ mod tests {
     #[test]
     fn encodes_all_cast_strategies_and_decodes_legacy_string_dates() {
         let oid = ObjectId::parse_str("65f0a1b2c3d4e5f60718293a").expect("oid");
-        let created_at = UtcDateTime::from_chrono(
-            chrono::DateTime::from_timestamp_millis(1_700_000_000_000).expect("ms"),
-        );
+        let created_at = UtcDateTime::from_timestamp_millis(1_700_000_000_000).expect("ms");
 
         let entity = MongoEntity {
             id: Cast::from_oid(oid),

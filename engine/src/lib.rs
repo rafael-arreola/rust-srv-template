@@ -8,7 +8,6 @@ pub mod web;
 pub use axum;
 #[cfg(feature = "multipart")]
 pub use axum_typed_multipart;
-pub use chrono;
 
 #[doc(hidden)]
 pub use serde_json as __serde_json;

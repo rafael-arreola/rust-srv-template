@@ -1,4 +1,5 @@
 use std::fmt;
+use std::num::NonZeroU8;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use opentelemetry::global;
@@ -8,6 +9,11 @@ use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::propagation::TraceContextPropagator;
 use opentelemetry_sdk::trace::{SdkTracerProvider, Tracer};
 use serde_json::{Map, Value, json};
+use time::OffsetDateTime;
+use time::format_description::well_known::{
+    Iso8601,
+    iso8601::{Config as Iso8601Config, EncodedConfig, TimePrecision},
+};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::fmt::format::Writer;
@@ -179,6 +185,11 @@ pub struct CloudLoggingFormat {
     project_id: String,
 }
 
+const RFC3339_MICROS_CONFIG: EncodedConfig = Iso8601Config::DEFAULT
+    .set_time_precision(TimePrecision::Second { decimal_digits: NonZeroU8::new(6) })
+    .encode();
+const RFC3339_MICROS: Iso8601<RFC3339_MICROS_CONFIG> = Iso8601;
+
 impl CloudLoggingFormat {
     pub fn new(project_id: impl Into<String>) -> Self {
         Self { project_id: project_id.into() }
@@ -211,10 +222,9 @@ where
 
         event.record(&mut JsonVisitor(&mut entry));
 
-        entry.insert(
-            "time".to_string(),
-            Value::String(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true)),
-        );
+        let timestamp =
+            OffsetDateTime::now_utc().format(&RFC3339_MICROS).map_err(|_| fmt::Error)?;
+        entry.insert("time".to_string(), Value::String(timestamp));
         entry.insert("severity".to_string(), Value::String(severity(metadata.level()).into()));
         entry.insert("target".to_string(), Value::String(metadata.target().to_string()));
 
