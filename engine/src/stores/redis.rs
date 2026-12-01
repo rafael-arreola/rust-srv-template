@@ -1,11 +1,16 @@
 use std::fmt;
 use std::future::Future;
+use std::time::Duration;
 
-use redis::{AsyncCommands, aio::MultiplexedConnection};
+use redis::{AsyncCommands, AsyncConnectionConfig, aio::MultiplexedConnection};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::error::{AppError, AppResult};
 use crate::registry::Registry;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_CONNECT_ATTEMPTS: u32 = 3;
+const RETRY_BASE_DELAY: Duration = Duration::from_millis(500);
 
 static REDIS_REGISTRY: Registry<RedisProvider> = Registry::new("Redis");
 
@@ -80,11 +85,41 @@ impl fmt::Debug for RedisProvider {
 
 impl RedisProvider {
     pub async fn new(url: &str, prefix: &str) -> Result<Self, redis::RedisError> {
+        let normalized_prefix = prefix.trim().trim_matches(':').to_string();
         let client = redis::Client::open(url)?;
-        let mut conn = client.get_multiplexed_async_connection().await?;
+        let config = AsyncConnectionConfig::new().set_connection_timeout(Some(CONNECT_TIMEOUT));
+
+        let mut attempt: u32 = 1;
+        loop {
+            match Self::connect_once(&client, &config).await {
+                Ok(conn) => {
+                    tracing::info!("Connected to Redis: {}", normalized_prefix);
+                    return Ok(RedisProvider { connection: conn, prefix: normalized_prefix });
+                }
+                Err(err) if attempt < MAX_CONNECT_ATTEMPTS => {
+                    let delay = RETRY_BASE_DELAY.saturating_mul(attempt);
+                    tracing::warn!(
+                        attempt,
+                        max_attempts = MAX_CONNECT_ATTEMPTS,
+                        delay_ms = delay.as_millis(),
+                        error = %err,
+                        "Redis connection attempt failed, retrying"
+                    );
+                    tokio::time::sleep(delay).await;
+                    attempt = attempt.saturating_add(1);
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
+    async fn connect_once(
+        client: &redis::Client,
+        config: &AsyncConnectionConfig,
+    ) -> Result<MultiplexedConnection, redis::RedisError> {
+        let mut conn = client.get_multiplexed_async_connection_with_config(config).await?;
         redis::cmd("PING").query_async::<()>(&mut conn).await?;
-        tracing::info!("Connected to Redis: {}", prefix);
-        Ok(RedisProvider { connection: conn, prefix: prefix.to_string() })
+        Ok(conn)
     }
 
     #[inline]

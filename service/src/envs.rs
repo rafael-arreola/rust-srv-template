@@ -25,6 +25,9 @@ pub struct Env {
     // Conexiones primarias
     pub mongo_url: String,
     pub mongo_db: String,
+    /// Secreto: puede incluir credenciales en la URI; nunca se imprime en `Debug`.
+    pub redis_url: String,
+    pub redis_prefix: String,
 
     // Integraciones secundarias (opcionales)
     pub carrier_url: Option<String>,
@@ -42,6 +45,7 @@ impl fmt::Debug for Env {
             .field("drain_timeout_secs", &self.drain_timeout_secs)
             .field("request_timeout_secs", &self.request_timeout_secs)
             .field("body_limit_bytes", &self.body_limit_bytes)
+            .field("redis_prefix", &self.redis_prefix)
             .finish_non_exhaustive()
     }
 }
@@ -63,6 +67,8 @@ impl FromEnv for Env {
 
             mongo_url: env::required("MONGO_URL")?,
             mongo_db: env::required("MONGO_DB")?,
+            redis_url: env::required("REDIS_URL")?,
+            redis_prefix: env::required("REDIS_PREFIX")?,
             carrier_url: env::optional("CARRIER_URL")?,
             carrier_api_key: env::optional("CARRIER_API_KEY")?,
         })

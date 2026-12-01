@@ -49,6 +49,8 @@ steps:
       # env vars from substitutions
       - "--set-env-vars=MONGO_DB=$_MONGO_DB"
       - "--set-secrets=^##^MONGO_URL=$_MONGO_URL"
+      - "--set-env-vars=REDIS_PREFIX=$_REDIS_PREFIX"
+      - "--set-secrets=^##^REDIS_URL=$_REDIS_URL"
 
 substitutions:
   _SERVICE_NAME: "rust-srv-template"
@@ -58,6 +60,9 @@ substitutions:
   _MONGO_DB: "service-name-db"
   # Nombre de secreto, nunca la cadena de conexión
   _MONGO_URL: "mongo-url-secret:latest"
+  _REDIS_PREFIX: "rust-srv-template"
+  # Nombre de secreto, nunca la cadena de conexión
+  _REDIS_URL: "redis-url-secret:latest"
   _ARTIFACT_REGISTRY: "us-docker.pkg.dev/$PROJECT_ID/artifacts"
   _REGION: "us-central1"
   _CACHE: "$_SERVICE_NAME-cache"

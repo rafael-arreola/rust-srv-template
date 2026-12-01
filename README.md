@@ -64,7 +64,7 @@ Por defecto `service/Cargo.toml` activa `mongo` y `redis`. Si el microservicio o
 
 ### 1. Variables de entorno
 
-Las variables obligatorias son `SERVICE_NAME`, `MONGO_URL` y `MONGO_DB`:
+Las variables obligatorias son `SERVICE_NAME`, `MONGO_URL`, `MONGO_DB`, `REDIS_URL` y `REDIS_PREFIX`:
 
 ```bash
 cp .env.example .env
