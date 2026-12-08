@@ -22,7 +22,6 @@ jsonwebtoken.workspace = true
 mongodb = { workspace = true, optional = true }
 opentelemetry.workspace = true
 opentelemetry-gcloud-trace.workspace = true
-opentelemetry-semantic-conventions.workspace = true
 opentelemetry_sdk.workspace = true
 redis = { workspace = true, optional = true }
 reqwest.workspace = true

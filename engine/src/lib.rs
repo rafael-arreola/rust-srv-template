@@ -50,15 +50,15 @@ pub mod prelude {
     pub use crate::{Redis, RedisProvider};
 }
 
-/// Instala de forma idempotente el proveedor criptográfico `ring` de `rustls`.
+/// Instala de forma idempotente el proveedor criptográfico `aws_lc_rs` de `rustls`.
 pub fn install_crypto_provider() -> Result<(), String> {
     if rustls::crypto::CryptoProvider::get_default().is_some() {
         return Ok(());
     }
-    rustls::crypto::ring::default_provider().install_default().map_err(|e| format!("{e:?}"))
+    rustls::crypto::aws_lc_rs::default_provider().install_default().map_err(|e| format!("{e:?}"))
 }
 
-/// Ejecuta la rutina principal de un microservicio instalando TLS (`ring`) y gestionando la salida
+/// Ejecuta la rutina principal de un microservicio instalando TLS (`aws_lc_rs`) y gestionando la salida
 /// y el volcado estructurado de errores fatales.
 pub async fn boot<F>(fut: F) -> std::process::ExitCode
 where
