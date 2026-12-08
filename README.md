@@ -13,7 +13,7 @@ rust-srv-template/
 ├── deny.toml                   # Política de supply-chain (cargo-deny)
 ├── scripts/audit.sh            # Batería de 24 checks arquitectónicos
 ├── build/
-│   ├── Dockerfile              # Build multi-stage con compuertas de calidad integradas
+│   ├── Dockerfile              # Build multi-stage minimalista (builder + distroless)
 │   └── cloudbuild.yaml         # Pipeline CI/CD para Google Cloud Run
 ├── engine/                     # Motor técnico reutilizable (runtime, types, stores, web)
 │   └── src/

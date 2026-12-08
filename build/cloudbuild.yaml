@@ -1,9 +1,8 @@
 # Pipeline de CI/CD para Google Cloud Build:
-# 1. Construye imagen de contenedor con Buildx y caché remota en Artifact Registry.
-# 2. Las compuertas de calidad corren dentro de build/Dockerfile (etapa builder): cargo fmt,
-#    scripts/audit.sh, clippy -D warnings y cargo deny. Si algo falla no se produce imagen
-#    y el deploy no puede ocurrir.
-# 3. Despliega en Google Cloud Run de forma idempotente.
+# 1. Construye la imagen de contenedor con Buildx y caché remota en Artifact Registry
+#    (las compuertas `cargo fmt`, `scripts/audit.sh`, `clippy`, `test` y `cargo deny`
+#    corren fuera de `build/Dockerfile`, en local o en CI previo al build de imagen).
+# 2. Despliega en Google Cloud Run de forma idempotente.
 #
 # RESPONSABILIDAD DEL EQUIPO QUE CLONA EL TEMPLATE (validar con IT/Seguridad antes de producción):
 # - Exposición: `--allow-unauthenticated` publica el servicio en internet. Los endpoints de
@@ -28,7 +27,7 @@ steps:
           -t $_ARTIFACT_REGISTRY/$_SERVICE_NAME:$COMMIT_SHA \
           -f build/Dockerfile .
 
-  # 3. Deploy to Cloud Run
+  # 2. Deploy to Cloud Run
   - id: "deploy-service"
     name: "gcr.io/cloud-builders/gcloud"
     args:

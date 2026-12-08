@@ -1,6 +1,6 @@
 # Configuración de cargo-deny (escaneo de supply-chain).
 #
-# Ejecutado en la etapa builder de build/Dockerfile:
+# Ejecutado localmente o en CI:
 #   cargo deny check advisories bans sources
 #
 # `licenses` NO se ejecuta todavía: la allowlist de abajo es un punto de partida que
