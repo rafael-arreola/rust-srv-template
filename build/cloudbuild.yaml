@@ -1,6 +1,6 @@
 # Pipeline de CI/CD para Google Cloud Build:
 # 1. Construye la imagen de contenedor con Buildx y caché remota en Artifact Registry
-#    (las compuertas `cargo fmt`, `scripts/audit.sh`, `clippy`, `test` y `cargo deny`
+#    (las compuertas `cargo fmt`, `clippy`, `test` y `cargo deny`
 #    corren fuera de `build/Dockerfile`, en local o en CI previo al build de imagen).
 # 2. Despliega en Google Cloud Run de forma idempotente.
 #

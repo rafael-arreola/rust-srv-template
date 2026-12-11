@@ -1,35 +1,11 @@
 use axum::{
     Json,
-    http::{HeaderValue, StatusCode, header},
+    http::StatusCode,
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
 
 use super::active_trace_id;
-use crate::web::format::{BodyFormat, CONTENT_TYPE_MSGPACK, RESPONSE_FORMAT};
-
-/// Convierte una primitiva tipada (`StatusCode`) o un código numérico HTTP (`u16`, ej. `201`, `202`, `204`)
-/// en un [`StatusCode`] válido sin riesgo de `panic!`.
-pub trait IntoStatus {
-    fn into_status(self) -> StatusCode;
-}
-
-impl IntoStatus for StatusCode {
-    #[inline]
-    fn into_status(self) -> StatusCode {
-        self
-    }
-}
-
-impl IntoStatus for u16 {
-    #[inline]
-    fn into_status(self) -> StatusCode {
-        StatusCode::from_u16(self).unwrap_or_else(|_| {
-            tracing::warn!(raw_status = self, "Invalid HTTP status code; defaulting to 500");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })
-    }
-}
 
 /// Sobre uniforme gobernado por `engine`:
 /// - Éxito: `{ "trace_id": "...", "data": ... }`
@@ -57,19 +33,6 @@ impl<T: Serialize> IntoResponse for ApiResponse<T> {
             return status.into_response();
         }
 
-        let format = RESPONSE_FORMAT.try_with(|format| *format).unwrap_or(BodyFormat::Json);
-        if format == BodyFormat::MsgPack {
-            match rmp_serde::encode::to_vec_named(&self) {
-                Ok(bytes) => {
-                    let content_type = HeaderValue::from_static(CONTENT_TYPE_MSGPACK);
-                    return (status, [(header::CONTENT_TYPE, content_type)], bytes).into_response();
-                }
-                Err(e) => {
-                    tracing::warn!(error = %e, "Failed to encode MessagePack response; answering JSON");
-                }
-            }
-        }
-
         (status, Json(self)).into_response()
     }
 }
@@ -86,14 +49,14 @@ impl<T> ApiResponse<T> {
         None
     }
 
-    pub fn with_status(status: impl IntoStatus, data: T) -> Self {
+    pub fn with_status(status: StatusCode, data: T) -> Self {
         Self {
             trace_id: Self::current_trace_id(),
             data: Some(data),
             code: None,
             cause: None,
             details: None,
-            status: status.into_status(),
+            status,
         }
     }
 
@@ -101,17 +64,22 @@ impl<T> ApiResponse<T> {
     pub fn ok(data: T) -> Self {
         Self::with_status(StatusCode::OK, data)
     }
+
+    #[inline]
+    pub fn created(data: T) -> Self {
+        Self::with_status(StatusCode::CREATED, data)
+    }
 }
 
 impl ApiResponse<()> {
-    pub fn empty(status: impl IntoStatus) -> Self {
+    pub fn empty(status: StatusCode) -> Self {
         Self {
             trace_id: Self::current_trace_id(),
             data: None,
             code: None,
             cause: None,
             details: None,
-            status: status.into_status(),
+            status,
         }
     }
 
@@ -119,7 +87,7 @@ impl ApiResponse<()> {
         code: &'static str,
         cause: String,
         details: Option<serde_json::Value>,
-        status: impl IntoStatus,
+        status: StatusCode,
     ) -> Self {
         Self {
             trace_id: Self::current_trace_id(),
@@ -127,7 +95,7 @@ impl ApiResponse<()> {
             code: Some(code),
             cause: Some(cause),
             details,
-            status: status.into_status(),
+            status,
         }
     }
 }

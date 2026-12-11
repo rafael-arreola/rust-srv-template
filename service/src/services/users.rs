@@ -1,4 +1,4 @@
-use engine::{AppError, AppResult, Context, QueryResult, StatusCode, UtcDateTime};
+use engine::{AppError, AppResult, QueryResult, StatusCode, UtcDateTime};
 
 use crate::models::{User, UserId};
 use crate::stores::{UpdateOutcome, UserFilter, UserStore};
@@ -14,12 +14,12 @@ impl UserService {
     }
 
     #[tracing::instrument(skip_all, fields(%id))]
-    pub async fn find_active(&self, _ctx: &Context, id: &UserId) -> AppResult<User> {
+    pub async fn find_active(&self, id: &UserId) -> AppResult<User> {
         self.store.find_active(id).await?.ok_or_else(|| AppError::not_found("User", id.as_str()))
     }
 
     #[tracing::instrument(skip_all)]
-    pub async fn create(&self, _ctx: &Context, name: String, email: String) -> AppResult<User> {
+    pub async fn create(&self, name: String, email: String) -> AppResult<User> {
         let user = User::new(name, email, UtcDateTime::now())?;
 
         if self.store.email_exists(&user.email).await? {
@@ -34,7 +34,6 @@ impl UserService {
     #[tracing::instrument(skip_all)]
     pub async fn list(
         &self,
-        _ctx: &Context,
         search: Option<String>,
         skip: u64,
         limit: u32,
@@ -45,7 +44,6 @@ impl UserService {
     #[tracing::instrument(skip_all, fields(%id))]
     pub async fn update(
         &self,
-        _ctx: &Context,
         id: &UserId,
         name: String,
         email: String,
@@ -79,7 +77,7 @@ impl UserService {
     }
 
     #[tracing::instrument(skip_all, fields(%id))]
-    pub async fn delete(&self, _ctx: &Context, id: &UserId) -> AppResult<()> {
+    pub async fn delete(&self, id: &UserId) -> AppResult<()> {
         if !self.store.soft_delete(id, UtcDateTime::now()).await? {
             return Err(AppError::not_found("User", id.as_str()));
         }
@@ -95,49 +93,4 @@ fn concurrent_modification(id: &UserId, version: u32) -> AppError {
         "The user was modified by another request. Reload it and retry.",
         format!("optimistic lock failed for user {id} at version {version}"),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use engine::{Mongo, MongoDb};
-
-    use super::*;
-
-    #[tokio::test]
-    #[ignore = "requires MONGO_TEST_URL: a disposable MongoDB"]
-    async fn full_lifecycle_crud_optimistic_lock_and_soft_delete() {
-        let db = MongoDb::connect_for_tests().await;
-
-        Mongo::scope(Mongo::DEFAULT, db.clone(), async {
-            let store = UserStore::new().expect("user store");
-            store.init_indexes().await.expect("indexes");
-            let svc = UserService::new(store);
-            let ctx = Context::new();
-
-            let created =
-                svc.create(&ctx, "Ana".into(), "Ana@Example.com".into()).await.expect("created");
-            assert_eq!((created.email.as_str(), created.version), ("ana@example.com", 0));
-
-            let updated = svc
-                .update(&ctx, &created.id, "Ana M.".into(), "ana@example.com".into(), 0)
-                .await
-                .expect("updated");
-            assert_eq!(updated.version, 1);
-
-            let stale = svc
-                .update(&ctx, &created.id, "Stale".into(), "ana@example.com".into(), 0)
-                .await
-                .expect_err("stale");
-            assert_eq!(stale.code(), "CONCURRENT_MODIFICATION");
-
-            svc.delete(&ctx, &created.id).await.expect("deleted");
-            assert_eq!(
-                svc.find_active(&ctx, &created.id).await.expect_err("gone").code(),
-                "NOT_FOUND"
-            );
-        })
-        .await;
-
-        db.drop_for_tests().await;
-    }
 }

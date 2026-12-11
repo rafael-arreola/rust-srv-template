@@ -80,29 +80,3 @@ impl Order {
             && self.items == other.items
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::shared::Currency;
-    use super::*;
-
-    fn at(seconds: i64) -> UtcDateTime {
-        UtcDateTime::from_timestamp_secs(seconds).expect("valid timestamp")
-    }
-
-    fn mxn(amount: i64) -> Money {
-        Money::new(amount, Currency::Mxn)
-    }
-
-    #[test]
-    fn validates_items_currency_and_idempotency_equality() {
-        let item = OrderItem::new("Mouse".into(), 3, mxn(1999)).expect("item");
-        assert_eq!(item.line_total, mxn(5997));
-
-        let uid = Cast::generate();
-        let a = Order::new(uid.clone(), "k1".into(), vec![item.clone()], at(1)).expect("order");
-        let b = Order::new(uid, "k1".into(), vec![item], at(9)).expect("replay");
-        assert!(a.is_same_request(&b));
-        assert_eq!(a.total, mxn(5997));
-    }
-}

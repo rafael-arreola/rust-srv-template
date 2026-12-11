@@ -1,8 +1,4 @@
-use std::any::{Any, TypeId};
-use std::collections::HashMap;
 use std::env;
-use std::process;
-use std::sync::{OnceLock, PoisonError, RwLock};
 
 use crate::error::AppError;
 
@@ -25,70 +21,6 @@ impl From<ConfigError> for AppError {
     #[track_caller]
     fn from(err: ConfigError) -> Self {
         AppError::internal(err.to_string()).with_code("CONFIG_ERROR")
-    }
-}
-
-/// Contrato implementado por el struct `Env` propio de cada microservicio (`service/src/envs.rs`).
-pub trait FromEnv: Sized + Send + Sync + 'static {
-    fn from_env() -> Result<Self, ConfigError>;
-}
-
-type EnvStore = HashMap<TypeId, &'static (dyn Any + Send + Sync)>;
-
-static ENVS: OnceLock<RwLock<EnvStore>> = OnceLock::new();
-
-fn store() -> &'static RwLock<EnvStore> {
-    ENVS.get_or_init(|| RwLock::new(HashMap::new()))
-}
-
-/// Fachada global absoluta de variables de entorno tipadas.
-///
-/// - Se inicializa una vez en el arranque con la estructura del servicio: `Envs::init::<Env>()?`.
-/// - Se consulta desde cualquier punto de la aplicación sin pasar argumentos: `Envs::get::<Env>()` (o `envs::get()`).
-pub struct Envs;
-
-impl Envs {
-    /// Carga `.env` (si existe), construye `T::from_env()` y fija la instancia `'static` para todo el proceso.
-    pub fn init<T: FromEnv>() -> Result<&'static T, ConfigError> {
-        if let Some(existing) = Self::try_get::<T>() {
-            return Ok(existing);
-        }
-
-        load_dotenv()?;
-        let built = T::from_env()?;
-        Ok(Self::init_with(built))
-    }
-
-    /// Fija manualmente una instancia de configuración (útil en pruebas sin tocar variables del SO).
-    pub fn init_with<T: Send + Sync + 'static>(value: T) -> &'static T {
-        let mut guard = store().write().unwrap_or_else(PoisonError::into_inner);
-        if let Some(existing) = guard.get(&TypeId::of::<T>()).and_then(|v| v.downcast_ref::<T>()) {
-            return existing;
-        }
-        let leaked: &'static T = Box::leak(Box::new(value));
-        guard.insert(TypeId::of::<T>(), leaked);
-        leaked
-    }
-
-    /// Devuelve la configuración si ya fue inicializada.
-    pub fn try_get<T: Send + Sync + 'static>() -> Option<&'static T> {
-        let guard = store().read().unwrap_or_else(PoisonError::into_inner);
-        guard.get(&TypeId::of::<T>()).and_then(|v| v.downcast_ref::<T>())
-    }
-
-    /// Acceso global directo (`&'static T`). Si aún no se llamó `init`, intenta cargarla; si la
-    /// configuración es inválida o incompleta, aborta el proceso con código `1`.
-    pub fn get<T: FromEnv>() -> &'static T {
-        if let Some(existing) = Self::try_get::<T>() {
-            return existing;
-        }
-        match Self::init::<T>() {
-            Ok(loaded) => loaded,
-            Err(err) => {
-                eprintln!("CRITICAL CONFIG ERROR: {err}");
-                process::exit(1);
-            }
-        }
     }
 }
 
@@ -199,22 +131,12 @@ pub fn or<T: EnvValue>(name: &'static str, default: T) -> Result<T, ConfigError>
 mod tests {
     use super::*;
 
-    #[derive(Debug, PartialEq, Eq)]
-    struct CustomServiceEnv {
-        name: String,
-        port: u16,
-    }
-
-    impl FromEnv for CustomServiceEnv {
-        fn from_env() -> Result<Self, ConfigError> {
-            Ok(Self { name: "orders-srv".into(), port: 4000 })
-        }
-    }
-
     #[test]
-    fn parses_values_and_exposes_typed_static_singleton() {
+    fn parses_typed_env_values_and_cleans_quotes() {
+        assert_eq!(String::parse_env("orders-srv"), Some("orders-srv".into()));
         assert_eq!(u16::parse_env("8080"), Some(8080));
         assert_eq!(u16::parse_env("0"), None);
+        assert_eq!(i32::parse_env("-42"), Some(-42));
         assert_eq!(bool::parse_env("TRUE"), Some(true));
         assert_eq!(bool::parse_env("no"), Some(false));
         assert_eq!(bool::parse_env("maybe"), None);
@@ -224,9 +146,6 @@ mod tests {
         );
         assert_eq!(Vec::<String>::parse_env("a,,b"), None);
         assert_eq!(clean_raw("  \"secret_val\"  "), "secret_val");
-
-        let initialized = Envs::init::<CustomServiceEnv>().expect("init");
-        assert_eq!(initialized.port, 4000);
-        assert_eq!(Envs::get::<CustomServiceEnv>(), initialized);
+        assert_eq!(clean_raw("  'single_quoted'  "), "single_quoted");
     }
 }

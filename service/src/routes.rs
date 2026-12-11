@@ -3,7 +3,7 @@ use engine::web::Router;
 use crate::bootstrap::AppContext;
 use crate::http;
 
-/// Mapa único de rutas de negocio (`/healthz` y fallbacks `404`/`405` los monta `ServerLauncher`).
+/// Mapa único de rutas de negocio (los fallbacks `404`/`405` los monta `ServerLauncher`).
 pub fn build(state: AppContext) -> Router {
     let api_v1 = Router::new()
         .nest("/users", http::users::routes())

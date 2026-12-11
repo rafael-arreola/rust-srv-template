@@ -2,11 +2,14 @@ use std::future::Future;
 use std::ops::Deref;
 use std::time::Duration;
 
+use futures::TryStreamExt;
 use mongodb::{
-    Client, ClientSession, Database,
+    Client, ClientSession, Collection, Database,
     bson::{self, Document, doc},
     error::{Error as MongoError, ErrorKind as MongoErrorKind, WriteFailure},
-    options::{Acknowledgment, ClientOptions, ReadPreference, SelectionCriteria},
+    options::{
+        Acknowledgment, ClientOptions, CollectionOptions, ReadPreference, SelectionCriteria,
+    },
 };
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::time::timeout;
@@ -14,7 +17,8 @@ use tokio::time::timeout;
 use crate::{
     cast::{Cast, DbRepr, with_db_mode},
     error::{AppError, AppResult},
-    registry::Registry,
+    runtime::registry::Registry,
+    stores::QueryResult,
     time::UtcDateTime,
 };
 
@@ -40,6 +44,13 @@ impl MongoDb {
     #[inline]
     pub fn database(&self) -> &Database {
         &self.db
+    }
+
+    pub fn primary_collection(&self, name: &str) -> Collection<Document> {
+        let options = CollectionOptions::builder()
+            .selection_criteria(SelectionCriteria::ReadPreference(ReadPreference::Primary))
+            .build();
+        self.db.collection_with_options(name, options)
     }
 
     pub async fn start_session(&self) -> AppResult<ClientSession> {
@@ -73,29 +84,47 @@ impl MongoDb {
     }
 }
 
-/// Facade global de instancias MongoDB nombradas (`Mongo::new(url, db, "default").await?`, `Mongo::get("default")?`).
+/// Facade global de instancias MongoDB (`Mongo::connect(url, db).await?`, `Mongo::collection("users")?`).
 pub struct Mongo;
 
 impl Mongo {
     pub const DEFAULT: &'static str = "default";
 
-    #[allow(clippy::new_ret_no_self)]
-    pub async fn new(url: &str, database: &str, instance: &str) -> AppResult<MongoDb> {
+    pub async fn connect(url: &str, database: &str) -> AppResult<MongoDb> {
+        Self::connect_named(Self::DEFAULT, url, database).await
+    }
+
+    pub async fn connect_named(instance: &str, url: &str, database: &str) -> AppResult<MongoDb> {
         let handle = connect(instance, url, database).await?;
         MONGO_REGISTRY.register(instance, handle.clone());
         Ok(handle)
     }
 
     #[track_caller]
-    pub fn get(instance: &str) -> AppResult<MongoDb> {
+    pub fn db() -> AppResult<MongoDb> {
+        Self::db_named(Self::DEFAULT)
+    }
+
+    #[track_caller]
+    pub fn db_named(instance: &str) -> AppResult<MongoDb> {
         MONGO_REGISTRY.get(instance)
     }
 
-    pub fn try_get(instance: &str) -> Option<MongoDb> {
-        MONGO_REGISTRY.try_get(instance)
+    #[track_caller]
+    pub fn collection(name: &str) -> AppResult<Collection<Document>> {
+        Ok(Self::db()?.primary_collection(name))
     }
 
-    pub async fn scope<F: Future>(instance: &str, db: MongoDb, fut: F) -> F::Output {
+    #[track_caller]
+    pub fn collection_named(instance: &str, name: &str) -> AppResult<Collection<Document>> {
+        Ok(Self::db_named(instance)?.primary_collection(name))
+    }
+
+    pub async fn scope<F: Future>(db: MongoDb, fut: F) -> F::Output {
+        Self::scope_named(Self::DEFAULT, db, fut).await
+    }
+
+    pub async fn scope_named<F: Future>(instance: &str, db: MongoDb, fut: F) -> F::Output {
         MONGO_REGISTRY.scope(instance, db, fut).await
     }
 }
@@ -170,7 +199,7 @@ pub fn escape_regex(text: &str) -> String {
     escaped
 }
 
-/// Conversión hacia primitivos BSON confinada exclusivamente a `engine::db` (repositorios).
+/// Conversión hacia primitivos BSON confinada exclusivamente a `engine::db` (almacenes).
 pub trait BsonExt {
     type Output;
     fn to_bson(&self) -> Self::Output;
@@ -219,6 +248,24 @@ pub fn decode_entity<E: DeserializeOwned>(mut doc: Document) -> AppResult<E> {
         .map_err(|e| AppError::database(format!("BSON decode error: {e}")))
 }
 
+/// Ejecuta conteo y consulta paginada en paralelo, decodificando cada documento con `decode_entity`.
+#[tracing::instrument(skip_all)]
+pub async fn paginate<E: DeserializeOwned>(
+    col: &Collection<Document>,
+    filter: Document,
+    sort: Document,
+    skip: u64,
+    limit: u32,
+) -> AppResult<QueryResult<E>> {
+    let (total, cursor) = tokio::try_join!(
+        col.count_documents(filter.clone()),
+        col.find(filter).sort(sort).skip(skip).limit(i64::from(limit)),
+    )?;
+    let docs: Vec<Document> = cursor.try_collect().await?;
+    let items = docs.into_iter().map(decode_entity).collect::<AppResult<Vec<E>>>()?;
+    Ok(QueryResult::new(items, total))
+}
+
 #[cfg(test)]
 mod tests {
     use mongodb::bson::{Bson, oid::ObjectId};
@@ -230,8 +277,8 @@ mod tests {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     struct MongoEntity {
         pub id: Cast<String, ObjectId>,
-        pub legacy_seq: Cast<i64>,
-        pub external_ref: Cast<String>,
+        pub legacy_seq: i64,
+        pub external_ref: String,
         pub amount_cents: i64,
         pub created_at: UtcDateTime,
     }
@@ -243,8 +290,8 @@ mod tests {
 
         let entity = MongoEntity {
             id: Cast::from_oid(oid),
-            legacy_seq: Cast::from(99_i64),
-            external_ref: Cast::from("ext_01".to_string()),
+            legacy_seq: 99_i64,
+            external_ref: "ext_01".to_string(),
             amount_cents: 1999,
             created_at,
         };

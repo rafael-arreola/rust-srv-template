@@ -8,6 +8,6 @@ pub use cast::Cast;
 pub use cast::Uuid;
 #[cfg(feature = "mongo")]
 pub use cast::{FlexibleId, ObjectId};
-pub use context::{Actor, Context, DelegatedCredential};
+pub use context::{Actor, DelegatedCredential};
 pub use error::{AppError, AppResult, TraceExt};
 pub use time::UtcDateTime;

@@ -4,21 +4,22 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-default = ["mongo", "redis"]
-mongo = ["dep:bson", "dep:mongodb"]
+default = ["auth", "mongo", "redis"]
+auth = ["dep:async-trait", "dep:jsonwebtoken"]
+mongo = ["dep:bson", "dep:futures", "dep:mongodb"]
 redis = ["dep:redis"]
 uuid = ["dep:uuid"]
 multipart = ["axum/multipart", "dep:axum_typed_multipart"]
 testing = []
 
 [dependencies]
-async-trait.workspace = true
+async-trait = { workspace = true, optional = true }
 axum.workspace = true
 axum_typed_multipart = { workspace = true, optional = true }
 bson = { workspace = true, optional = true }
 dotenvy.workspace = true
-futures.workspace = true
-jsonwebtoken.workspace = true
+futures = { workspace = true, optional = true }
+jsonwebtoken = { workspace = true, optional = true }
 mongodb = { workspace = true, optional = true }
 opentelemetry.workspace = true
 opentelemetry-gcloud-trace.workspace = true
@@ -27,8 +28,6 @@ redis = { workspace = true, optional = true }
 reqwest.workspace = true
 reqwest-middleware.workspace = true
 reqwest-tracing.workspace = true
-rmp-serde.workspace = true
-rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -6,7 +6,7 @@ use redis::{AsyncCommands, AsyncConnectionConfig, aio::MultiplexedConnection};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::error::{AppError, AppResult};
-use crate::registry::Registry;
+use crate::runtime::registry::Registry;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CONNECT_ATTEMPTS: u32 = 3;
@@ -14,14 +14,21 @@ const RETRY_BASE_DELAY: Duration = Duration::from_millis(500);
 
 static REDIS_REGISTRY: Registry<RedisProvider> = Registry::new("Redis");
 
-/// Facade global de instancias Redis nombradas (`Redis::new(url, prefix, "default").await?`, `Redis::get("default")?`).
+/// Facade global de instancias Redis (`Redis::connect(url, prefix).await?`, `Redis::remember(...)`).
 pub struct Redis;
 
 impl Redis {
     pub const DEFAULT: &'static str = "default";
 
-    #[allow(clippy::new_ret_no_self)]
-    pub async fn new(url: &str, prefix: &str, instance: &str) -> AppResult<RedisProvider> {
+    pub async fn connect(url: &str, prefix: &str) -> AppResult<RedisProvider> {
+        Self::connect_named(Self::DEFAULT, url, prefix).await
+    }
+
+    pub async fn connect_named(
+        instance: &str,
+        url: &str,
+        prefix: &str,
+    ) -> AppResult<RedisProvider> {
         let provider = RedisProvider::new(url, prefix).await.map_err(|e| {
             AppError::database(format!("Failed to connect Redis '{instance}': {e}"))
         })?;
@@ -30,42 +37,46 @@ impl Redis {
     }
 
     #[track_caller]
-    pub fn get(instance: &str) -> AppResult<RedisProvider> {
+    pub fn get() -> AppResult<RedisProvider> {
+        Self::get_named(Self::DEFAULT)
+    }
+
+    #[track_caller]
+    pub fn get_named(instance: &str) -> AppResult<RedisProvider> {
         REDIS_REGISTRY.get(instance)
     }
 
-    pub fn try_get(instance: &str) -> Option<RedisProvider> {
+    pub fn try_get() -> Option<RedisProvider> {
+        Self::try_get_named(Self::DEFAULT)
+    }
+
+    pub fn try_get_named(instance: &str) -> Option<RedisProvider> {
         REDIS_REGISTRY.try_get(instance)
     }
 
-    /// Cache-aside tolerante: si `instance` no fue registrada (ej. local sin Redis), ejecuta `loader` directo.
-    pub async fn remember<T, F, Fut>(
-        instance: &str,
-        parts: &[&str],
-        ttl_seconds: u64,
-        loader: F,
-    ) -> AppResult<T>
+    /// Cache-aside tolerante sobre la instancia por defecto: si no fue registrada (ej. local sin Redis), ejecuta `loader` directo.
+    pub async fn remember<T, F, Fut>(parts: &[&str], ttl_seconds: u64, loader: F) -> AppResult<T>
     where
         T: Serialize + DeserializeOwned,
         F: FnOnce() -> Fut,
         Fut: Future<Output = AppResult<T>>,
     {
-        match Self::try_get(instance) {
+        match Self::try_get() {
             Some(provider) => provider.remember(parts, ttl_seconds, loader).await,
             None => loader().await,
         }
     }
 
-    /// Invalida una llave de caché si `instance` está registrada (no-op seguro en local sin Redis).
-    pub async fn invalidate(instance: &str, parts: &[&str]) -> AppResult<()> {
-        match Self::try_get(instance) {
+    /// Invalida una llave de caché en la instancia por defecto si está registrada (no-op seguro en local sin Redis).
+    pub async fn invalidate(parts: &[&str]) -> AppResult<()> {
+        match Self::try_get() {
             Some(provider) => provider.del_parts(parts).await,
             None => Ok(()),
         }
     }
 
-    pub async fn scope<F: Future>(instance: &str, provider: RedisProvider, fut: F) -> F::Output {
-        REDIS_REGISTRY.scope(instance, provider, fut).await
+    pub async fn scope<F: Future>(provider: RedisProvider, fut: F) -> F::Output {
+        REDIS_REGISTRY.scope(Self::DEFAULT, provider, fut).await
     }
 }
 

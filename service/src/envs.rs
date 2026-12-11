@@ -1,12 +1,15 @@
 use std::fmt;
+use std::sync::OnceLock;
 
-use engine::env;
-use engine::{ConfigError, Envs, FromEnv};
+use engine::env::{self, ConfigError};
+use engine::{AppError, AppResult};
+
+static ENV: OnceLock<Env> = OnceLock::new();
 
 /// Catálogo único de variables de entorno del microservicio.
 ///
-/// Se inicializa una vez al arrancar (`Envs::init::<Env>()`) y puede consultarse desde
-/// cualquier punto del código con [`get()`] (o `Envs::get::<Env>()`), sin inyectarlo en `Context`.
+/// Se inicializa una vez al arrancar ([`init()`]) y puede consultarse desde
+/// cualquier punto del código con [`get()`].
 pub struct Env {
     // Identidad y observabilidad
     pub service_name: String,
@@ -17,12 +20,9 @@ pub struct Env {
     // Servidor HTTP
     pub port: u16,
     pub cors_origins: String,
-    pub drain_timeout_secs: u64,
-    pub request_timeout_secs: u64,
-    pub body_limit_bytes: usize,
-    pub msgpack_enabled: bool,
 
     // Conexiones primarias
+    /// Secreto: puede incluir credenciales en la URI; nunca se imprime en `Debug`.
     pub mongo_url: String,
     pub mongo_db: String,
     /// Secreto: puede incluir credenciales en la URI; nunca se imprime en `Debug`.
@@ -42,16 +42,14 @@ impl fmt::Debug for Env {
             .field("service_name", &self.service_name)
             .field("service_env", &self.service_env)
             .field("port", &self.port)
-            .field("drain_timeout_secs", &self.drain_timeout_secs)
-            .field("request_timeout_secs", &self.request_timeout_secs)
-            .field("body_limit_bytes", &self.body_limit_bytes)
+            .field("mongo_db", &self.mongo_db)
             .field("redis_prefix", &self.redis_prefix)
             .finish_non_exhaustive()
     }
 }
 
-impl FromEnv for Env {
-    fn from_env() -> Result<Self, ConfigError> {
+impl Env {
+    fn load() -> Result<Self, ConfigError> {
         Ok(Self {
             service_name: env::required("SERVICE_NAME")?,
             service_env: env::or("SERVICE_ENV", "DEV".to_string())?,
@@ -60,10 +58,6 @@ impl FromEnv for Env {
 
             port: env::or("PORT", 3000)?,
             cors_origins: env::or("CORS_ORIGINS", "*".to_string())?,
-            drain_timeout_secs: env::or("DRAIN_TIMEOUT_SECS", 12)?,
-            request_timeout_secs: env::or("REQUEST_TIMEOUT_SECS", 300)?,
-            body_limit_bytes: env::or("BODY_LIMIT_BYTES", 32 * 1024 * 1024)?,
-            msgpack_enabled: env::or("ENABLE_MSGPACK", true)?,
 
             mongo_url: env::required("MONGO_URL")?,
             mongo_db: env::required("MONGO_DB")?,
@@ -75,8 +69,18 @@ impl FromEnv for Env {
     }
 }
 
+/// Carga `.env` (si existe) e inicializa la configuración tipada global una sola vez.
+pub fn init() -> Result<&'static Env, ConfigError> {
+    if let Some(existing) = ENV.get() {
+        return Ok(existing);
+    }
+    env::load_dotenv()?;
+    let loaded = Env::load()?;
+    Ok(ENV.get_or_init(|| loaded))
+}
+
 /// Atajo global directo hacia la configuración tipada del servicio (`&'static Env`).
-#[inline]
-pub fn get() -> &'static Env {
-    Envs::get::<Env>()
+#[track_caller]
+pub fn get() -> AppResult<&'static Env> {
+    ENV.get().ok_or_else(|| AppError::internal("Env has not been initialized"))
 }

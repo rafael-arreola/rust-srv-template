@@ -4,7 +4,6 @@ use engine::db::{
 };
 use engine::{AppError, AppResult, Mongo};
 
-use super::helpers::primary_collection;
 use crate::models::{Order, OrderId};
 
 const COL: &str = "orders";
@@ -25,8 +24,7 @@ pub struct OrderStore {
 
 impl OrderStore {
     pub fn new() -> AppResult<Self> {
-        let db = Mongo::get(Mongo::DEFAULT)?;
-        Ok(Self { col: primary_collection(&db, COL) })
+        Ok(Self { col: Mongo::collection(COL)? })
     }
 
     #[tracing::instrument(skip_all)]

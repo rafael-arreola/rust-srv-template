@@ -1,13 +1,10 @@
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::{
     Router,
     extract::DefaultBodyLimit,
     http::{HeaderName, HeaderValue, Method, StatusCode, Uri, header},
-    response::IntoResponse,
-    routing::get,
 };
 use tokio::signal;
 use tower_http::{
@@ -16,30 +13,10 @@ use tower_http::{
     decompression::RequestDecompressionLayer,
 };
 
-use super::layers::{msgpack_negotiation, request_timeout, trace_context};
-use crate::context::Context;
+use super::layers::{request_timeout, trace_context};
 use crate::error::{AppError, AppResult};
 
 const DEFAULT_MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
-static DRAINING: AtomicBool = AtomicBool::new(false);
-
-pub fn start_draining() {
-    DRAINING.store(true, Ordering::SeqCst);
-}
-
-pub fn is_draining() -> bool {
-    DRAINING.load(Ordering::SeqCst)
-}
-
-/// Sonda de vida `GET /healthz` (200 en servicio, 503 en drenado).
-pub fn health_router() -> Router {
-    Router::new().route("/healthz", get(healthz))
-}
-
-#[tracing::instrument(skip_all)]
-async fn healthz(_ctx: Context) -> impl IntoResponse {
-    if is_draining() { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::OK }
-}
 
 pub async fn not_found(method: Method, uri: Uri) -> AppError {
     AppError::censored(
@@ -67,8 +44,6 @@ pub struct ServerLauncher {
     drain_timeout: Duration,
     request_timeout: Duration,
     body_limit_bytes: usize,
-    msgpack_enabled: bool,
-    health_check_enabled: bool,
     default_fallbacks_enabled: bool,
 }
 
@@ -81,8 +56,6 @@ impl ServerLauncher {
             drain_timeout: Duration::from_secs(8),
             request_timeout: Duration::from_secs(30),
             body_limit_bytes: DEFAULT_MAX_BODY_BYTES,
-            msgpack_enabled: true,
-            health_check_enabled: true,
             default_fallbacks_enabled: true,
         }
     }
@@ -112,23 +85,13 @@ impl ServerLauncher {
         self
     }
 
-    pub fn with_msgpack(mut self, enabled: bool) -> Self {
-        self.msgpack_enabled = enabled;
-        self
-    }
-
-    pub fn with_health_check(mut self, enabled: bool) -> Self {
-        self.health_check_enabled = enabled;
-        self
-    }
-
     pub fn with_default_fallbacks(mut self, enabled: bool) -> Self {
         self.default_fallbacks_enabled = enabled;
         self
     }
 
-    /// Ensambla el `Router` final con `/healthz`, fallbacks `404`/`405` y la pila completa de
-    /// middlewares (reutilizable tanto en `run` como en pruebas HTTP en memoria con `oneshot`).
+    /// Ensambla el `Router` final con fallbacks `404`/`405` y la pila completa de middlewares
+    /// (reutilizable tanto en `run` como en pruebas HTTP en memoria con `oneshot`).
     pub fn into_router(self) -> AppResult<Router> {
         let exposed = [header::CONTENT_DISPOSITION, HeaderName::from_static("x-trace-id")];
         let cors = if self.cors_origins == "*" {
@@ -144,19 +107,12 @@ impl ServerLauncher {
         };
 
         let mut base = self.router;
-        if self.health_check_enabled {
-            base = base.merge(health_router());
-        }
         if self.default_fallbacks_enabled {
             base = base.fallback(not_found).method_not_allowed_fallback(method_not_allowed);
         }
 
-        let mut app =
+        let app =
             base.layer(axum::middleware::from_fn_with_state(self.request_timeout, request_timeout));
-
-        if self.msgpack_enabled {
-            app = app.layer(axum::middleware::from_fn(msgpack_negotiation));
-        }
 
         // `DefaultBodyLimit` va dentro de `RequestDecompressionLayer` para acotar el tamaño real
         // una vez descomprimido y proteger la memoria frente a payloads comprimidos inflados.
@@ -282,7 +238,6 @@ async fn shutdown_signal() {
         _ = terminate => {},
     }
 
-    start_draining();
     tracing::info!("Shutdown signal received, draining in-flight connections...");
 }
 

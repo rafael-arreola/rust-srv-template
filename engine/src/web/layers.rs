@@ -4,7 +4,7 @@ use axum::{
     Router,
     body::Body,
     extract::{Request, State},
-    http::{HeaderMap, HeaderValue, header},
+    http::HeaderMap,
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::MethodRouter,
@@ -18,8 +18,6 @@ use opentelemetry::trace::{
 use tracing::Instrument;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
-use super::format::{RESPONSE_FORMAT, negotiate_format};
-use crate::context::Context;
 use crate::error::AppError;
 
 pub async fn trace_context(req: Request<Body>, next: Next) -> axum::http::Response<Body> {
@@ -54,17 +52,9 @@ pub async fn request_timeout(
     }
 }
 
-pub async fn msgpack_negotiation(req: Request<Body>, next: Next) -> axum::http::Response<Body> {
-    let format = negotiate_format(req.headers());
-
-    let mut response = RESPONSE_FORMAT.scope(format, next.run(req)).await;
-    response.headers_mut().append(header::VARY, HeaderValue::from_static("accept"));
-    response
-}
-
 /// Middleware genérico que extrae una cabecera HTTP obligatoria, la parsea en `T` e inyecta el
-/// valor tipado dentro del [`Context`](crate::context::Context) de la operación.
-pub async fn require_header_context<T>(
+/// valor tipado en las extensiones de la petición para extraerlo con `Extension<T>`.
+pub async fn require_header<T>(
     State(header_name): State<&'static str>,
     mut req: Request,
     next: Next,
@@ -83,11 +73,11 @@ where
         })?;
 
     let parsed = T::try_from(raw)?;
-    Context::from_extensions(req.extensions_mut()).insert(parsed);
+    req.extensions_mut().insert(parsed);
     Ok(next.run(req).await)
 }
 
-/// Extensión fluida para exigir e inyectar una cabecera tipada en `Context` sobre un router o ruta.
+/// Extensión fluida para exigir e inyectar una cabecera tipada en `Extension<T>` sobre un router o ruta.
 pub trait HeaderContextExt: Sized {
     fn require_header<T>(self, header_name: &'static str) -> Self
     where
@@ -99,7 +89,7 @@ impl<S: Clone + Send + Sync + 'static> HeaderContextExt for Router<S> {
     where
         T: Clone + Send + Sync + 'static + for<'a> TryFrom<&'a str, Error = AppError>,
     {
-        self.route_layer(middleware::from_fn_with_state(header_name, require_header_context::<T>))
+        self.route_layer(middleware::from_fn_with_state(header_name, require_header::<T>))
     }
 }
 
@@ -108,7 +98,7 @@ impl<S: Clone + Send + Sync + 'static> HeaderContextExt for MethodRouter<S> {
     where
         T: Clone + Send + Sync + 'static + for<'a> TryFrom<&'a str, Error = AppError>,
     {
-        self.route_layer(middleware::from_fn_with_state(header_name, require_header_context::<T>))
+        self.route_layer(middleware::from_fn_with_state(header_name, require_header::<T>))
     }
 }
 
@@ -164,14 +154,13 @@ fn parse_cloud_trace_context(headers: &HeaderMap) -> Option<OtelContext> {
 
 #[cfg(test)]
 mod tests {
-    use axum::Router;
     use axum::body::{Body, to_bytes};
     use axum::http::{Request, StatusCode};
     use axum::routing::get;
+    use axum::{Extension, Router};
     use tower::ServiceExt;
 
     use super::HeaderContextExt;
-    use crate::context::Context;
     use crate::error::AppError;
 
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,11 +177,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn require_header_injects_typed_value_into_context_and_rejects_missing() {
+    async fn require_header_injects_typed_value_into_extensions_and_rejects_missing() {
         let app = Router::new()
             .route(
                 "/scoped",
-                get(|ctx: Context| async move { ctx.require::<TestCountry>().expect("country").0 }),
+                get(|Extension(country): Extension<TestCountry>| async move { country.0 }),
             )
             .require_header::<TestCountry>("x-country");
 

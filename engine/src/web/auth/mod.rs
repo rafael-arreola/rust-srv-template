@@ -11,51 +11,18 @@ use async_trait::async_trait;
 use axum::{
     Router,
     extract::{FromRequestParts, Request, State},
-    http::{HeaderMap, HeaderName, header::AUTHORIZATION, request::Parts},
+    http::{HeaderMap, header::AUTHORIZATION, request::Parts},
     middleware::{self, Next},
     response::Response,
 };
 
 pub use self::jwks::{JwtJwksAuthProvider, JwtJwksClaims, JwtJwksConfig};
 pub use self::policy::{Policy, RequirePermissionExt};
-pub use crate::context::{Actor, Context, DelegatedCredential};
+use crate::context::{Actor, DelegatedCredential};
 use crate::error::{AppError, AppResult};
-use crate::registry::Registry;
 
 const MAX_AUTHORIZATION_HEADER_BYTES: usize = 16 * 1024 + 64;
 const X_FORWARDED_AUTHORIZATION: &str = "x-forwarded-authorization";
-static AUTH_REGISTRY: Registry<Arc<dyn AuthProvider>> = Registry::new("Auth");
-
-/// Fachada de proveedores de autenticación nombrados para arquitecturas multi-reino
-/// (ej. `Auth::register("console", auth0)`, `Auth::register("ingestion", hydra)`).
-pub struct Auth;
-
-impl Auth {
-    pub const DEFAULT: &'static str = "default";
-
-    pub fn register<P: AuthProvider>(instance: &str, provider: P) -> Arc<dyn AuthProvider> {
-        let arc: Arc<dyn AuthProvider> = Arc::new(provider);
-        AUTH_REGISTRY.register(instance, arc.clone());
-        arc
-    }
-
-    #[track_caller]
-    pub fn get(instance: &str) -> AppResult<Arc<dyn AuthProvider>> {
-        AUTH_REGISTRY.get(instance)
-    }
-
-    pub fn try_get(instance: &str) -> Option<Arc<dyn AuthProvider>> {
-        AUTH_REGISTRY.try_get(instance)
-    }
-
-    pub async fn scope<F: Future>(
-        instance: &str,
-        provider: Arc<dyn AuthProvider>,
-        fut: F,
-    ) -> F::Output {
-        AUTH_REGISTRY.scope(instance, provider, fut).await
-    }
-}
 
 impl From<&AuthPrincipal> for Actor {
     fn from(principal: &AuthPrincipal) -> Self {
@@ -156,6 +123,17 @@ pub trait AuthProvider: Send + Sync + 'static {
     async fn authenticate(&self, token: &str) -> AppResult<AuthPrincipal>;
 }
 
+#[async_trait]
+impl<T: AuthProvider + ?Sized> AuthProvider for Arc<T> {
+    fn name(&self) -> &'static str {
+        (**self).name()
+    }
+
+    async fn authenticate(&self, token: &str) -> AppResult<AuthPrincipal> {
+        (**self).authenticate(token).await
+    }
+}
+
 type TokenEvaluator = Arc<
     dyn Fn(String) -> Pin<Box<dyn Future<Output = AppResult<AuthPrincipal>> + Send>> + Send + Sync,
 >;
@@ -217,27 +195,12 @@ impl AuthProvider for TokenAuthProvider {
 /// `Authorization`.
 pub fn extract_bearer_token(headers: &HeaderMap) -> AppResult<&str> {
     let header_name = if headers.contains_key(X_FORWARDED_AUTHORIZATION) {
-        HeaderName::from_static(X_FORWARDED_AUTHORIZATION)
+        X_FORWARDED_AUTHORIZATION
     } else {
-        AUTHORIZATION
+        AUTHORIZATION.as_str()
     };
 
-    let mut values = headers.get_all(&header_name).iter();
-    let auth_header = values.next().ok_or_else(|| {
-        AppError::unauthorized("Missing Authorization header. A valid Bearer token is required.")
-    })?;
-
-    if values.next().is_some() || auth_header.as_bytes().len() > MAX_AUTHORIZATION_HEADER_BYTES {
-        return Err(AppError::unauthorized("Unsupported Authorization header."));
-    }
-
-    let auth_str = auth_header
-        .to_str()
-        .map_err(|_| {
-            AppError::unauthorized("The Authorization header must be a valid UTF-8 string.")
-        })?
-        .trim();
-
+    let auth_str = extract_raw_header_token(headers, header_name)?;
     let (scheme, credential) =
         auth_str.split_once(|ch: char| ch.is_ascii_whitespace()).ok_or_else(|| {
             AppError::unauthorized(
@@ -297,7 +260,7 @@ pub async fn auth_middleware(
     let token = extract_bearer_token(req.headers())?;
     let principal = provider.authenticate(token).await?;
     strip_auth_headers(req.headers_mut());
-    Context::from_extensions(req.extensions_mut()).insert(Actor::from(&principal));
+    req.extensions_mut().insert(Actor::from(&principal));
     req.extensions_mut().insert(principal);
     Ok(next.run(req).await)
 }
@@ -311,9 +274,8 @@ pub async fn relay_auth_middleware(
     let credential = extract_bearer_token(req.headers())?.to_owned();
     let principal = provider.authenticate(&credential).await?;
     strip_auth_headers(req.headers_mut());
-    let ctx = Context::from_extensions(req.extensions_mut());
-    ctx.insert(Actor::from(&principal));
-    ctx.insert(DelegatedCredential::new(credential));
+    req.extensions_mut().insert(Actor::from(&principal));
+    req.extensions_mut().insert(DelegatedCredential::new(credential));
     req.extensions_mut().insert(principal);
     Ok(next.run(req).await)
 }
@@ -327,59 +289,41 @@ pub async fn header_auth_middleware(
     let token = extract_raw_header_token(req.headers(), header_name)?;
     let principal = provider.authenticate(token).await?;
     req.headers_mut().remove(header_name);
-    Context::from_extensions(req.extensions_mut()).insert(Actor::from(&principal));
+    req.extensions_mut().insert(Actor::from(&principal));
     req.extensions_mut().insert(principal);
     Ok(next.run(req).await)
 }
 
 /// Extensión fluida para proteger reinos de rutas (`ui`, `xb`, `worker`, `b2b`) en `routes.rs`.
 pub trait RouterAuthExt: Sized {
-    fn with_jwt_auth(self, provider: Arc<dyn AuthProvider>) -> Self;
-    fn with_relay_auth(self, provider: Arc<dyn AuthProvider>) -> Self;
-    fn with_header_auth(self, header_name: &'static str, provider: Arc<dyn AuthProvider>) -> Self;
-    fn with_task_auth(self, token: TaskToken) -> Self;
+    fn with_jwt_auth(self, provider: impl AuthProvider) -> Self;
+    fn with_relay_auth(self, provider: impl AuthProvider) -> Self;
+    fn with_header_auth(self, header_name: &'static str, provider: impl AuthProvider) -> Self;
+    fn with_task_auth(self, secret: impl Into<String>) -> Self;
 }
 
 impl<S: Clone + Send + Sync + 'static> RouterAuthExt for Router<S> {
-    fn with_jwt_auth(self, provider: Arc<dyn AuthProvider>) -> Self {
+    fn with_jwt_auth(self, provider: impl AuthProvider) -> Self {
+        let provider: Arc<dyn AuthProvider> = Arc::new(provider);
         self.route_layer(middleware::from_fn_with_state(provider, auth_middleware))
     }
 
-    fn with_relay_auth(self, provider: Arc<dyn AuthProvider>) -> Self {
+    fn with_relay_auth(self, provider: impl AuthProvider) -> Self {
+        let provider: Arc<dyn AuthProvider> = Arc::new(provider);
         self.route_layer(middleware::from_fn_with_state(provider, relay_auth_middleware))
     }
 
-    fn with_header_auth(self, header_name: &'static str, provider: Arc<dyn AuthProvider>) -> Self {
+    fn with_header_auth(self, header_name: &'static str, provider: impl AuthProvider) -> Self {
+        let provider: Arc<dyn AuthProvider> = Arc::new(provider);
         self.route_layer(middleware::from_fn_with_state(
             (header_name, provider),
             header_auth_middleware,
         ))
     }
 
-    fn with_task_auth(self, token: TaskToken) -> Self {
-        self.route_layer(middleware::from_fn_with_state(token, task_auth_middleware))
+    fn with_task_auth(self, secret: impl Into<String>) -> Self {
+        self.with_jwt_auth(TokenAuthProvider::static_secret("task", secret))
     }
-}
-
-#[derive(Clone)]
-pub struct TaskToken(pub String);
-
-pub async fn task_auth_middleware(
-    State(token): State<TaskToken>,
-    mut req: Request,
-    next: Next,
-) -> Result<Response, AppError> {
-    if token.0.is_empty() {
-        return Err(AppError::internal("task token is not configured"));
-    }
-
-    let presented = extract_bearer_token(req.headers())?;
-    if !constant_time_eq(presented.as_bytes(), token.0.as_bytes()) {
-        return Err(AppError::unauthorized("Invalid task authorization token"));
-    }
-
-    strip_auth_headers(req.headers_mut());
-    Ok(next.run(req).await)
 }
 
 /// Comparación en tiempo constante para validar secretos o API Keys sin filtración temporal.
@@ -427,13 +371,10 @@ mod tests {
         let app = Router::new()
             .route(
                 "/orders",
-                get(|ctx: crate::Context, req: Request<Body>| async move {
+                get(|cred: DelegatedCredential, req: Request<Body>| async move {
                     assert!(req.headers().get(AUTHORIZATION).is_none());
                     assert!(req.headers().get(X_FORWARDED_AUTHORIZATION).is_none());
-                    assert_eq!(
-                        ctx.require::<DelegatedCredential>().expect("cred").as_str(),
-                        "tok123"
-                    );
+                    assert_eq!(cred.as_str(), "tok123");
                     "ok"
                 })
                 .require_permission("orders:read"),
@@ -467,24 +408,21 @@ mod tests {
 
     #[tokio::test]
     async fn custom_token_evaluator_and_header_auth_work_seamlessly() {
-        let provider = Auth::register(
-            "api-key",
-            TokenAuthProvider::new("api-key", |token| async move {
-                if token == "k_live_123" {
-                    Ok(AuthPrincipal::new("api-key", "partner_99")
-                        .with_permissions(["shipments:write"]))
-                } else {
-                    Err(AppError::unauthorized("invalid key"))
-                }
-            }),
-        );
+        let provider = TokenAuthProvider::new("api-key", |token| async move {
+            if token == "k_live_123" {
+                Ok(AuthPrincipal::new("api-key", "partner_99")
+                    .with_permissions(["shipments:write"]))
+            } else {
+                Err(AppError::unauthorized("invalid key"))
+            }
+        });
 
         let app = Router::new()
             .route(
                 "/hook",
-                get(|ctx: Context, req: Request<Body>| async move {
+                get(|actor: Actor, req: Request<Body>| async move {
                     assert!(req.headers().get("x-api-key").is_none());
-                    ctx.require::<Actor>().expect("actor").client_id
+                    actor.client_id
                 })
                 .require_permission("shipments:write"),
             )
@@ -506,6 +444,36 @@ mod tests {
             .oneshot(
                 Request::get("/hook")
                     .header("x-api-key", "wrong")
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("res");
+        assert_eq!(bad.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn task_auth_validates_static_bearer_secret() {
+        let app = Router::new()
+            .route("/job", get(|actor: Actor| async move { actor.client_id }))
+            .with_task_auth("secret");
+
+        let ok = app
+            .clone()
+            .oneshot(
+                Request::get("/job")
+                    .header(AUTHORIZATION, "Bearer secret")
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("res");
+        assert_eq!(ok.status(), StatusCode::OK);
+
+        let bad = app
+            .oneshot(
+                Request::get("/job")
+                    .header(AUTHORIZATION, "Bearer wrong")
                     .body(Body::empty())
                     .expect("req"),
             )

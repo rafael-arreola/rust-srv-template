@@ -9,8 +9,7 @@ pub mod stores;
 
 use std::process::ExitCode;
 
-use engine::{AppResult, Envs, Http, Mongo, Redis, ServerLauncher, Telemetry};
-use envs::Env;
+use engine::{AppResult, Http, Mongo, Redis, ServerLauncher, Telemetry};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -18,7 +17,7 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> AppResult<()> {
-    let env = Envs::init::<Env>()?;
+    let env = envs::init()?;
     let _telemetry = Telemetry::new(&env.service_name)
         .env(&env.service_env)
         .project_id(&env.project_id)
@@ -28,19 +27,15 @@ async fn run() -> AppResult<()> {
 
     tracing::info!("Starting {} (env: {})", env.service_name, env.service_env);
 
-    Mongo::new(&env.mongo_url, &env.mongo_db, Mongo::DEFAULT).await?;
-    Redis::new(&env.redis_url, &env.redis_prefix, Redis::DEFAULT).await?;
-    Http::new(&env.service_name, Http::DEFAULT)?;
+    Mongo::connect(&env.mongo_url, &env.mongo_db).await?;
+    Redis::connect(&env.redis_url, &env.redis_prefix).await?;
+    Http::init(&env.service_name)?;
 
     let state = bootstrap::AppContext::init().await?;
 
     ServerLauncher::new(routes::build(state))
         .with_port(env.port)
         .with_cors_origins(&env.cors_origins)
-        .with_drain_timeout(env.drain_timeout_secs)
-        .with_request_timeout(env.request_timeout_secs)
-        .with_body_limit(env.body_limit_bytes)
-        .with_msgpack(env.msgpack_enabled)
         .run()
         .await
 }

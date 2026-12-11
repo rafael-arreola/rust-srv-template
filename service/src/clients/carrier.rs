@@ -1,49 +1,28 @@
-use std::sync::Arc;
-
+use engine::{AppError, AppResult, Http, HttpClient};
 use serde::{Deserialize, Serialize};
 
 use crate::models::{Country, Kilograms};
-use engine::{AppError, AppResult, HttpClient};
 
-#[derive(Debug, Clone)]
-pub struct CreateShipmentInput {
-    pub destination_country: Country,
-    pub destination_address: String,
-    pub recipient_name: String,
-    pub recipient_phone: Option<String>,
-    pub package_weight: Kilograms,
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct ShipmentRequest {
+#[derive(Serialize)]
+struct ShipmentRequest<'a> {
     destination_country: &'static str,
-    destination_address: String,
-    recipient_name: String,
+    destination_address: &'a str,
+    recipient_name: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    recipient_phone: Option<String>,
+    recipient_phone: Option<&'a str>,
     package_weight_kg: f64,
 }
 
-impl From<&CreateShipmentInput> for ShipmentRequest {
-    fn from(input: &CreateShipmentInput) -> Self {
-        let code = match input.destination_country {
-            Country::Mx => "MEX",
-            Country::Co => "COL",
-            Country::Pe => "PER",
-            Country::Cl => "CHL",
-        };
-        Self {
-            destination_country: code,
-            destination_address: input.destination_address.clone(),
-            recipient_name: input.recipient_name.clone(),
-            recipient_phone: input.recipient_phone.clone(),
-            package_weight_kg: input.package_weight.value(),
-        }
-    }
+#[derive(Deserialize)]
+struct ShipmentWireResponse {
+    tracking_number: String,
+    carrier_status: String,
+    estimated_delivery: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct ShipmentResponse {
+/// Ticket de envío devuelto al dominio sin filtrar el contrato JSON remoto del proveedor.
+#[derive(Debug, Clone)]
+pub struct ShipmentTicket {
     pub tracking_number: String,
     pub carrier_status: String,
     pub estimated_delivery: Option<String>,
@@ -51,30 +30,42 @@ pub struct ShipmentResponse {
 
 #[derive(Clone)]
 pub struct CarrierClient {
-    client: Arc<HttpClient>,
+    client: HttpClient,
     base_url: String,
     api_key: String,
 }
 
 impl CarrierClient {
-    pub fn new(
-        client: Arc<HttpClient>,
-        base_url: impl Into<String>,
-        api_key: String,
-    ) -> AppResult<Self> {
+    pub fn new(base_url: impl Into<String>, api_key: String) -> AppResult<Self> {
         if api_key.trim().is_empty() {
             return Err(AppError::internal("Carrier API key is empty"));
         }
+        let client = Http::get()?;
         Ok(Self { client, base_url: base_url.into().trim_end_matches('/').to_string(), api_key })
     }
 
     #[tracing::instrument(skip_all)]
     pub async fn create_shipment(
         &self,
-        input: &CreateShipmentInput,
-    ) -> AppResult<ShipmentResponse> {
+        destination_country: Country,
+        destination_address: &str,
+        recipient_name: &str,
+        recipient_phone: Option<&str>,
+        package_weight: Kilograms,
+    ) -> AppResult<ShipmentTicket> {
         let url = format!("{}/v1/shipments", self.base_url);
-        let payload = ShipmentRequest::from(input);
+        let payload = ShipmentRequest {
+            destination_country: match destination_country {
+                Country::Mx => "MEX",
+                Country::Co => "COL",
+                Country::Pe => "PER",
+                Country::Cl => "CHL",
+            },
+            destination_address,
+            recipient_name,
+            recipient_phone,
+            package_weight_kg: package_weight.value(),
+        };
 
         let response = self
             .client
@@ -94,8 +85,14 @@ impl CarrierClient {
             return Err(AppError::external_service("Carrier", detail));
         }
 
-        response.json::<ShipmentResponse>().await.map_err(|_| {
-            AppError::external_service("Carrier", "response body does not match ShipmentResponse")
+        let wire = response.json::<ShipmentWireResponse>().await.map_err(|_| {
+            AppError::external_service("Carrier", "response body does not match carrier schema")
+        })?;
+
+        Ok(ShipmentTicket {
+            tracking_number: wire.tracking_number,
+            carrier_status: wire.carrier_status,
+            estimated_delivery: wire.estimated_delivery,
         })
     }
 }

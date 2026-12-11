@@ -11,7 +11,6 @@ pub use self::body::{ValidatedBody, ValidatedBodyWithRaw};
 #[cfg(feature = "multipart")]
 pub use self::multipart::{FieldData, TryFromMultipart, ValidatedMultipart};
 pub use self::params::{PaginationQuery, PathParam, ValidatedQuery};
-pub use super::format::{CONTENT_TYPE_MSGPACK, is_msgpack_content_type, wants_msgpack_response};
 use crate::error::AppError;
 
 /// Convierte `ValidationErrors` (incluyendo structs y listas anidadas) en un mapa limpio

@@ -26,14 +26,12 @@ struct AppErrorInner {
     details: Option<serde_json::Value>,
     breadcrumbs: Vec<String>,
     severity: ErrorSeverity,
-    logged: bool,
 }
 
 /// Contenedor unificado de error gobernado por `StatusCode` con rastreo automático de saltos (`#[track_caller]`):
 /// - `origin`: archivo y línea exactos donde nació el error.
 /// - `breadcrumbs`: ruta completa de saltos (`archivo:línea -> contexto`) para consola/logs.
 /// - `details`: datos estructurados opcionales enviados al cliente en `error.details`.
-/// - `log_now()` / `trace_report()`: inspección e impresión inmediata en consola sin doble log.
 #[derive(Debug, Clone)]
 pub struct AppError(Box<AppErrorInner>);
 
@@ -51,10 +49,6 @@ impl fmt::Display for AppError {
 }
 
 impl std::error::Error for AppError {}
-
-fn status_from_u16(raw: u16) -> StatusCode {
-    StatusCode::from_u16(raw).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
-}
 
 fn default_code(status: StatusCode) -> &'static str {
     match status {
@@ -110,7 +104,6 @@ impl AppError {
             details: None,
             breadcrumbs: Vec::new(),
             severity: default_severity(status),
-            logged: false,
         }))
     }
 
@@ -190,7 +183,7 @@ impl AppError {
         self
     }
 
-    /// Adjunta datos estructurados públicos en `error.details` (serializable tanto en JSON como en MessagePack).
+    /// Adjunta datos estructurados públicos en `error.details`.
     pub fn with_details<D: Serialize>(mut self, details: D) -> Self {
         match serde_json::to_value(details) {
             Ok(val) => self.0.details = Some(val),
@@ -238,31 +231,7 @@ impl AppError {
         trace
     }
 
-    /// Formatea un reporte legible multilínea con todos los saltos del error (útil en consola/debug).
-    pub fn trace_report(&self) -> String {
-        let mut out = format!(
-            "[{}] HTTP {} — {}\n",
-            self.0.code,
-            self.0.status.as_u16(),
-            self.0.public_message
-        );
-        for (idx, step) in self.full_trace().iter().enumerate() {
-            out.push_str(&format!("  {idx}. {step}\n"));
-        }
-        out
-    }
-
-    pub fn is_logged(&self) -> bool {
-        self.0.logged
-    }
-
-    /// Emite inmediatamente el error y toda su ruta de saltos al logger/consola, marcándolo como
-    /// registrado para no duplicarlo si después llega a la frontera HTTP.
-    pub fn log_now(&mut self) {
-        if self.0.logged {
-            return;
-        }
-
+    fn emit_log(&self) {
         let trace_json = serde_json::to_string(&self.full_trace()).unwrap_or_default();
         match self.0.severity {
             ErrorSeverity::Error => {
@@ -296,8 +265,6 @@ impl AppError {
                 );
             }
         }
-
-        self.0.logged = true;
     }
 
     #[track_caller]
@@ -307,7 +274,7 @@ impl AppError {
         public_message: impl Into<String>,
         internal_detail: impl Into<String>,
     ) -> Self {
-        let status = status.try_into().unwrap_or(status_from_u16(500));
+        let status = status.try_into().unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         Self::build(
             status,
             code,
@@ -407,13 +374,7 @@ impl AppError {
 
     #[track_caller]
     pub fn database(message: impl Into<String>) -> Self {
-        Self::build(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "INTERNAL_ERROR",
-            "An internal error occurred. Use the trace_id to report it.".to_string(),
-            Some(message.into()),
-            Location::caller(),
-        )
+        Self::internal(message)
     }
 
     #[track_caller]
@@ -467,17 +428,11 @@ impl<T> TraceExt<T> for Result<T, AppError> {
 }
 
 impl IntoResponse for AppError {
-    fn into_response(mut self) -> Response {
-        let code = self.0.code;
-        let status = self.0.status;
-        let message = self.0.public_message.clone();
-        let details = self.0.details.clone();
-
-        if !self.is_logged() {
-            self.log_now();
-        }
-
-        ApiResponse::error(code, message, details, status).into_response()
+    fn into_response(self) -> Response {
+        self.emit_log();
+        let inner = *self.0;
+        ApiResponse::error(inner.code, inner.public_message, inner.details, inner.status)
+            .into_response()
     }
 }
 
@@ -509,7 +464,8 @@ mod tests {
                 .is_some_and(|s| s.contains("error.rs:") && s.contains("verificando orden"))
         );
         assert!(trace.get(2).is_some_and(|s| s.contains("error.rs:")));
-        assert!(err.trace_report().contains("[NOT_FOUND] HTTP 404"));
+        assert_eq!(err.code(), "NOT_FOUND");
+        assert_eq!(err.status_code(), StatusCode::NOT_FOUND);
         assert_eq!(AppError::status(429, "slow down").code(), "TOO_MANY_REQUESTS");
     }
 }

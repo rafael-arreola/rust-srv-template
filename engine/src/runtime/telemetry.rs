@@ -23,18 +23,6 @@ use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt};
 
 use crate::error::{AppError, AppResult};
 
-/// Serializa una estructura de forma segura para eventos estructurados de tracing.
-#[macro_export]
-macro_rules! as_json {
-    ($val:expr) => {
-        &$crate::__serde_json::to_string($val).unwrap_or_else(|e| {
-            let detail = $crate::__serde_json::to_string(&format!("Serialization failed: {e}"))
-                .unwrap_or_else(|_| "\"Serialization failed\"".to_string());
-            format!("{{\"error\":{detail}}}")
-        })
-    };
-}
-
 pub struct TracerGuard {
     provider: SdkTracerProvider,
     closed: AtomicBool,
@@ -92,7 +80,7 @@ impl<'a> Telemetry<'a> {
     }
 }
 
-pub async fn init_tracing(
+async fn init_tracing(
     service_name: &str,
     service_env: &str,
     project_id: &str,
@@ -318,32 +306,5 @@ impl tracing::field::Visit for JsonVisitor<'_> {
 
     fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn fmt::Debug) {
         self.0.insert(field.name().to_string(), format!("{value:?}").into());
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use serde::ser::Error as _;
-    use serde::{Deserialize, Serialize, Serializer};
-
-    struct Unserializable;
-
-    impl Serialize for Unserializable {
-        fn serialize<S: Serializer>(&self, _serializer: S) -> Result<S::Ok, S::Error> {
-            Err(S::Error::custom("bad \"quoted\" value"))
-        }
-    }
-
-    #[derive(Deserialize)]
-    struct Fallback {
-        error: String,
-    }
-
-    #[test]
-    fn serializes_a_valid_value_and_escapes_fallback_errors() {
-        assert_eq!(crate::as_json!(&vec![1, 2]), "[1,2]");
-        let out = crate::as_json!(&Unserializable);
-        let parsed: Fallback = serde_json::from_str(out).expect("fallback must be valid JSON");
-        assert!(parsed.error.contains("bad \"quoted\" value"));
     }
 }

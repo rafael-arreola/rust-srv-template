@@ -1,11 +1,11 @@
-use engine::web::{ReplyExt, Router, State, Status, StatusCode, ValidatedBody, post};
-use engine::{AppResult, Context};
+use engine::AppResult;
+use engine::web::{ApiResponse, Router, State, ValidatedBody, post};
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
 use crate::bootstrap::AppContext;
 use crate::models::{Money, Order, OrderId, OrderItem, OrderStatus, UserId};
-use crate::services::{CheckoutService, PlaceCheckout};
+use crate::services::CheckoutService;
 
 // ── FORM REQUESTS & JSON RESOURCES ────────────────────────────────────────
 
@@ -53,8 +53,6 @@ impl From<Order> for CheckoutResource {
     }
 }
 
-engine::respond!(CheckoutResource);
-
 // ── CONTROLADOR HTTP (Solo invoca CheckoutService inyectado vía State) ────
 
 pub fn routes() -> Router<AppContext> {
@@ -63,22 +61,15 @@ pub fn routes() -> Router<AppContext> {
 
 #[tracing::instrument(skip_all)]
 async fn execute_checkout(
-    ctx: Context,
     State(checkout): State<CheckoutService>,
     ValidatedBody(req): ValidatedBody<CheckoutRequest>,
-) -> AppResult<Status<CheckoutResource>> {
+) -> AppResult<ApiResponse<CheckoutResource>> {
     let items = req
         .items
         .into_iter()
         .map(|item| OrderItem::new(item.name, item.quantity, item.unit_price))
         .collect::<AppResult<Vec<_>>>()?;
 
-    checkout
-        .execute(
-            &ctx,
-            PlaceCheckout { user_id: req.user_id, idempotency_key: req.idempotency_key, items },
-        )
-        .await
-        .map(CheckoutResource::from)
-        .status(StatusCode::CREATED)
+    let order = checkout.execute(req.user_id, req.idempotency_key, items).await?;
+    Ok(ApiResponse::created(CheckoutResource::from(order)))
 }

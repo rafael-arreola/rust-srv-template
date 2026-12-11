@@ -17,13 +17,13 @@ tokio::task_local! {
 /// - En pruebas soporta [`Registry::scope`], aislando instancias por tarea asíncrona para que
 ///   decenas de tests en paralelo usen `"default"` sin pisarse entre sí.
 /// - Reutilizable para cualquier motor (`Mongo`, `Redis`, `Http`, `Postgres`, `SqlServer`...).
-pub struct Registry<T: 'static> {
+pub(crate) struct Registry<T: 'static> {
     kind: &'static str,
     global: OnceLock<RwLock<HashMap<String, T>>>,
 }
 
 impl<T: Clone + Send + Sync + 'static> Registry<T> {
-    pub const fn new(kind: &'static str) -> Self {
+    pub(crate) const fn new(kind: &'static str) -> Self {
         Self { kind, global: OnceLock::new() }
     }
 
@@ -32,13 +32,13 @@ impl<T: Clone + Send + Sync + 'static> Registry<T> {
     }
 
     /// Registra o reemplaza globalmente la instancia bajo `instance`.
-    pub fn register(&self, instance: impl Into<String>, value: T) {
+    pub(crate) fn register(&self, instance: impl Into<String>, value: T) {
         let mut guard = self.map().write().unwrap_or_else(PoisonError::into_inner);
         guard.insert(instance.into(), value);
     }
 
     /// Obtiene la instancia `instance` si existe (primero revisa el scope de tarea y luego el global).
-    pub fn try_get(&self, instance: &str) -> Option<T> {
+    pub(crate) fn try_get(&self, instance: &str) -> Option<T> {
         if let Ok(Some(scoped)) = SCOPED.try_with(|map| {
             let guard = map.read().unwrap_or_else(PoisonError::into_inner);
             guard
@@ -54,7 +54,7 @@ impl<T: Clone + Send + Sync + 'static> Registry<T> {
 
     /// Obtiene la instancia `instance` o falla con `500 INTERNAL_ERROR` indicando origen `archivo:línea`.
     #[track_caller]
-    pub fn get(&self, instance: &str) -> AppResult<T> {
+    pub(crate) fn get(&self, instance: &str) -> AppResult<T> {
         self.try_get(instance).ok_or_else(|| {
             AppError::internal(format!(
                 "{} instance '{instance}' has not been initialized",
@@ -64,7 +64,7 @@ impl<T: Clone + Send + Sync + 'static> Registry<T> {
     }
 
     /// Aísla una instancia `instance` únicamente durante la ejecución del future `fut`.
-    pub async fn scope<F: Future>(
+    pub(crate) async fn scope<F: Future>(
         &self,
         instance: impl Into<String>,
         value: T,

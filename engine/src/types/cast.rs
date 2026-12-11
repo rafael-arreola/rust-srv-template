@@ -48,105 +48,38 @@ pub fn is_db_mode() -> bool {
 
 /// Contrato de puente entre el tipo visto en Rust/JSON (`T`) y su representación en BD (`Db`).
 pub trait DbRepr<T>: Sized {
-    fn validate(app: &T) -> Result<(), String>;
+    #[inline]
+    fn validate(app: &T) -> Result<(), String> {
+        Self::to_db(app).map(|_| ())
+    }
     fn to_db(app: &T) -> Result<Self, String>;
     fn from_db(db: Self) -> Result<T, String>;
 }
 
-/// Identidad directa (`Cast<i64>`, `Cast<i32>`, `Cast<u64>`, `Cast<String>`): mismo tipo en JSON y en BD.
-impl<T: Clone> DbRepr<T> for T {
-    #[inline]
-    fn validate(_app: &T) -> Result<(), String> {
-        Ok(())
-    }
+/// Puentes `Cast<String, i64|i32|u64>`: String numérico en JSON <-> entero nativo en BD.
+macro_rules! int_db_repr {
+    ($($ty:ty => $label:literal),* $(,)?) => {$(
+        impl DbRepr<String> for $ty {
+            #[inline]
+            fn to_db(app: &String) -> Result<Self, String> {
+                app.trim()
+                    .parse::<$ty>()
+                    .map_err(|_| concat!("expected a valid ", $label, " string").to_string())
+            }
 
-    #[inline]
-    fn to_db(app: &T) -> Result<Self, String> {
-        Ok(app.clone())
-    }
-
-    #[inline]
-    fn from_db(db: Self) -> Result<T, String> {
-        Ok(db)
-    }
+            #[inline]
+            fn from_db(db: Self) -> Result<String, String> {
+                Ok(db.to_string())
+            }
+        }
+    )*};
 }
-
-/// Puente `Cast<String, i64>`: String numérico en JSON <-> `BIGINT` (SQL Server, Postgres, etc.).
-impl DbRepr<String> for i64 {
-    #[inline]
-    fn validate(app: &String) -> Result<(), String> {
-        app.trim()
-            .parse::<i64>()
-            .map(|_| ())
-            .map_err(|_| "expected a valid 64-bit integer string".to_string())
-    }
-
-    #[inline]
-    fn to_db(app: &String) -> Result<Self, String> {
-        app.trim().parse::<i64>().map_err(|_| "expected a valid 64-bit integer string".to_string())
-    }
-
-    #[inline]
-    fn from_db(db: Self) -> Result<String, String> {
-        Ok(db.to_string())
-    }
-}
-
-/// Puente `Cast<String, i32>`: String numérico en JSON <-> `INT` en SQL.
-impl DbRepr<String> for i32 {
-    #[inline]
-    fn validate(app: &String) -> Result<(), String> {
-        app.trim()
-            .parse::<i32>()
-            .map(|_| ())
-            .map_err(|_| "expected a valid 32-bit integer string".to_string())
-    }
-
-    #[inline]
-    fn to_db(app: &String) -> Result<Self, String> {
-        app.trim().parse::<i32>().map_err(|_| "expected a valid 32-bit integer string".to_string())
-    }
-
-    #[inline]
-    fn from_db(db: Self) -> Result<String, String> {
-        Ok(db.to_string())
-    }
-}
-
-/// Puente `Cast<String, u64>`: String numérico sin signo en JSON <-> `u64` en BD.
-impl DbRepr<String> for u64 {
-    #[inline]
-    fn validate(app: &String) -> Result<(), String> {
-        app.trim()
-            .parse::<u64>()
-            .map(|_| ())
-            .map_err(|_| "expected a valid unsigned 64-bit integer string".to_string())
-    }
-
-    #[inline]
-    fn to_db(app: &String) -> Result<Self, String> {
-        app.trim()
-            .parse::<u64>()
-            .map_err(|_| "expected a valid unsigned 64-bit integer string".to_string())
-    }
-
-    #[inline]
-    fn from_db(db: Self) -> Result<String, String> {
-        Ok(db.to_string())
-    }
-}
+int_db_repr!(i64 => "64-bit integer", i32 => "32-bit integer", u64 => "unsigned 64-bit integer");
 
 /// Puente `Cast<String, Uuid>` (requiere feature `uuid`):
 /// String canónico con guiones en Rust/JSON <-> `UUID` / `UNIQUEIDENTIFIER` nativo en SQL Server o Postgres.
 #[cfg(feature = "uuid")]
 impl DbRepr<String> for Uuid {
-    #[inline]
-    fn validate(app: &String) -> Result<(), String> {
-        Uuid::parse_str(app.trim())
-            .map(|_| ())
-            .map_err(|_| "expected a valid UUID string".to_string())
-    }
-
     #[inline]
     fn to_db(app: &String) -> Result<Self, String> {
         Uuid::parse_str(app.trim()).map_err(|_| "expected a valid UUID string".to_string())
@@ -232,13 +165,6 @@ impl DbRepr<String> for FlexibleId {
 #[cfg(feature = "mongo")]
 impl DbRepr<String> for ObjectId {
     #[inline]
-    fn validate(app: &String) -> Result<(), String> {
-        ObjectId::parse_str(app.trim())
-            .map(|_| ())
-            .map_err(|_| "expected a valid 24-character hex identifier".to_string())
-    }
-
-    #[inline]
     fn to_db(app: &String) -> Result<Self, String> {
         ObjectId::parse_str(app.trim())
             .map_err(|_| "expected a valid 24-character hex identifier".to_string())
@@ -250,11 +176,11 @@ impl DbRepr<String> for ObjectId {
     }
 }
 
-/// Traductor declarativo de tipo estilo `$casts` de Laravel: `Cast<T, Db = T>`.
+/// Traductor declarativo de tipo: `Cast<T, Db>`.
 ///
 /// - En memoria y hacia clientes HTTP opera como `T`.
-/// - Hacia la base de datos valida y traduce hacia/desde `Db` (`ObjectId`, `Uuid`, `i64`, `String`...).
-pub struct Cast<T, Db = T> {
+/// - Hacia la base de datos valida y traduce hacia/desde `Db` (`ObjectId`, `FlexibleId`, `Uuid`, `i64`...).
+pub struct Cast<T, Db> {
     value: T,
     _db: PhantomData<fn() -> Db>,
 }
@@ -303,32 +229,6 @@ impl Cast<String, Uuid> {
 impl Default for Cast<String, Uuid> {
     fn default() -> Self {
         Self::new_v7()
-    }
-}
-
-#[cfg(feature = "uuid")]
-impl Cast<Uuid, Uuid> {
-    #[inline]
-    pub fn new_v7() -> Self {
-        Self::new(Uuid::now_v7())
-    }
-
-    #[inline]
-    pub fn new_v4() -> Self {
-        Self::new(Uuid::new_v4())
-    }
-}
-
-impl<T> Cast<T, T> {
-    #[inline]
-    pub const fn new(value: T) -> Self {
-        Self { value, _db: PhantomData }
-    }
-}
-
-impl<T> From<T> for Cast<T, T> {
-    fn from(value: T) -> Self {
-        Self::new(value)
     }
 }
 
@@ -485,24 +385,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sql_and_generic_casts_work_without_mongo_feature() {
-        let sql_id: Cast<i64> = Cast::from(42_i64);
-        let copy = sql_id;
-        assert_eq!(*copy, 42);
-        assert_eq!(serde_json::to_string(&sql_id).expect("json"), "42");
-        assert_eq!(sql_id.to_db().expect("to_db"), 42_i64);
-
-        let str_id: Cast<String> = Cast::from("usr_custom_01".to_string());
-        assert_eq!(serde_json::to_string(&str_id).expect("json"), "\"usr_custom_01\"");
-
-        let bridged = Cast::<String, i64>::from_db(9_007_199_254_740_993_i64).expect("from_db");
-        assert_eq!(serde_json::to_string(&bridged).expect("client json"), "\"9007199254740993\"");
+    fn integer_string_casts_work_without_optional_features() {
+        let bridged_i64 =
+            Cast::<String, i64>::from_db(9_007_199_254_740_993_i64).expect("from_db i64");
+        assert_eq!(serde_json::to_string(&bridged_i64).expect("json i64"), "\"9007199254740993\"");
         assert_eq!(
-            with_db_mode(|| serde_json::to_string(&bridged)).expect("db mode"),
+            with_db_mode(|| serde_json::to_string(&bridged_i64)).expect("db mode i64"),
             "9007199254740993"
         );
-        assert_eq!(bridged.to_db().expect("sql param"), 9_007_199_254_740_993_i64);
+        assert_eq!(bridged_i64.to_db().expect("to_db i64"), 9_007_199_254_740_993_i64);
         assert!(serde_json::from_str::<Cast<String, i64>>("\"abc\"").is_err());
+
+        let bridged_i32 = Cast::<String, i32>::from_db(-42_i32).expect("from_db i32");
+        assert_eq!(serde_json::to_string(&bridged_i32).expect("json i32"), "\"-42\"");
+        assert_eq!(with_db_mode(|| serde_json::to_string(&bridged_i32)).expect("db i32"), "-42");
+        assert_eq!(bridged_i32.to_db().expect("to_db i32"), -42_i32);
+        assert!(serde_json::from_str::<Cast<String, i32>>("\"not_i32\"").is_err());
+
+        let bridged_u64 = Cast::<String, u64>::from_db(42_u64).expect("from_db u64");
+        assert_eq!(serde_json::to_string(&bridged_u64).expect("json u64"), "\"42\"");
+        assert_eq!(with_db_mode(|| serde_json::to_string(&bridged_u64)).expect("db u64"), "42");
+        assert_eq!(bridged_u64.to_db().expect("to_db u64"), 42_u64);
+        assert!(serde_json::from_str::<Cast<String, u64>>("\"-1\"").is_err());
     }
 
     #[cfg(feature = "mongo")]
@@ -549,9 +453,5 @@ mod tests {
         assert_eq!(from_json, id);
 
         assert!(serde_json::from_str::<Cast<String, Uuid>>("\"not-a-uuid\"").is_err());
-
-        let direct_copy = Cast::<Uuid>::new_v7();
-        let copied = direct_copy;
-        assert_eq!(copied, direct_copy);
     }
 }

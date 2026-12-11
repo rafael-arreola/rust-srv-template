@@ -79,6 +79,21 @@ pub struct JwtJwksConfig {
     pub allowed_client_ids: Vec<String>,
 }
 
+impl JwtJwksConfig {
+    pub fn auth0(domain: &str, audience: impl Into<String>) -> Self {
+        let host = domain.trim().trim_start_matches("https://").trim_end_matches('/');
+        let aud = audience.into();
+        let audiences = if aud.trim().is_empty() { Vec::new() } else { vec![aud] };
+        Self {
+            provider_name: "auth0",
+            jwks_url: format!("https://{host}/.well-known/jwks.json"),
+            issuer: format!("https://{host}/"),
+            audiences,
+            allowed_client_ids: Vec::new(),
+        }
+    }
+}
+
 impl Default for JwtJwksConfig {
     fn default() -> Self {
         Self {
@@ -105,7 +120,7 @@ impl KeyCache {
 struct JwksState {
     provider_name: &'static str,
     jwks_url: String,
-    http: Arc<HttpClient>,
+    http: HttpClient,
     validation: Validation,
     cache: RwLock<Arc<KeyCache>>,
     refresh_guard: Mutex<Option<Instant>>,
@@ -118,14 +133,14 @@ pub struct JwtJwksAuthProvider(Arc<JwksState>);
 
 impl JwtJwksAuthProvider {
     pub async fn new(config: JwtJwksConfig) -> AppResult<Self> {
-        let http = match Http::try_get(Http::DEFAULT) {
+        let http = match Http::try_get() {
             Some(client) => client,
-            None => Arc::new(HttpClient::try_new()?),
+            None => HttpClient::try_new()?,
         };
         Self::with_http(config, http).await
     }
 
-    pub async fn with_http(config: JwtJwksConfig, http: Arc<HttpClient>) -> AppResult<Self> {
+    pub async fn with_http(config: JwtJwksConfig, http: HttpClient) -> AppResult<Self> {
         let jwks_url = config.jwks_url.trim().to_string();
         if jwks_url.is_empty() {
             return Err(AppError::internal("JWT provider requires a non-empty jwks_url"));
@@ -338,4 +353,23 @@ async fn fetch_jwks_keys(
     }
 
     Ok(keys)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::JwtJwksConfig;
+
+    #[test]
+    fn auth0_config_normalizes_domain_and_audience() {
+        let cfg = JwtJwksConfig::auth0("tenant.us.auth0.com", "https://api.example.com");
+        assert_eq!(cfg.provider_name, "auth0");
+        assert_eq!(cfg.jwks_url, "https://tenant.us.auth0.com/.well-known/jwks.json");
+        assert_eq!(cfg.issuer, "https://tenant.us.auth0.com/");
+        assert_eq!(cfg.audiences, vec!["https://api.example.com".to_string()]);
+
+        let no_aud = JwtJwksConfig::auth0("https://tenant.us.auth0.com/", "");
+        assert_eq!(no_aud.jwks_url, "https://tenant.us.auth0.com/.well-known/jwks.json");
+        assert_eq!(no_aud.issuer, "https://tenant.us.auth0.com/");
+        assert!(no_aud.audiences.is_empty());
+    }
 }

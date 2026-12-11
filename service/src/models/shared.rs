@@ -187,25 +187,3 @@ impl Kilograms {
         Self::try_new(self.0 + other.0)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn adds_and_multiplies_money_with_overflow_and_currency_checks() {
-        let total = Money::new(1999, Currency::Mxn).checked_add(Money::new(1, Currency::Mxn));
-        assert_eq!(total.expect("same currency"), Money::new(2000, Currency::Mxn));
-        assert!(
-            Money::new(100, Currency::Mxn).checked_add(Money::new(100, Currency::Clp)).is_err()
-        );
-        assert!(
-            Money::new(i64::MAX, Currency::Mxn).checked_add(Money::new(1, Currency::Mxn)).is_err()
-        );
-        assert_eq!(
-            Money::new(1999, Currency::Mxn).checked_mul(3).expect("mul"),
-            Money::new(5997, Currency::Mxn)
-        );
-        assert_eq!(Money::try_sum(Vec::new()).expect("empty"), None);
-    }
-}

@@ -1,4 +1,4 @@
-use engine::{AppResult, Http};
+use engine::AppResult;
 
 use crate::clients::CarrierClient;
 use crate::envs;
@@ -23,16 +23,14 @@ engine::provide!(AppContext =>
 
 impl AppContext {
     pub async fn init() -> AppResult<Self> {
-        let env = envs::get();
+        let env = envs::get()?;
 
         let user_store = UserStore::new()?;
         let order_store = OrderStore::new()?;
         tokio::try_join!(user_store.init_indexes(), order_store.init_indexes())?;
 
         let carrier = match (&env.carrier_url, &env.carrier_api_key) {
-            (Some(url), Some(key)) => {
-                Some(CarrierClient::new(Http::get(Http::DEFAULT)?, url.clone(), key.clone())?)
-            }
+            (Some(url), Some(key)) => Some(CarrierClient::new(url.clone(), key.clone())?),
             _ => None,
         };
 

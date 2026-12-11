@@ -9,7 +9,6 @@ use validator::Validate;
 
 use super::validation_rejection;
 use crate::error::AppError;
-use crate::web::format::is_msgpack_content_type;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ValidatedBody<T>(pub T);
@@ -50,21 +49,6 @@ where
     T: DeserializeOwned + Validate,
     S: Send + Sync,
 {
-    let is_msgpack = req
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(is_msgpack_content_type);
-
-    if is_msgpack {
-        let bytes = Bytes::from_request(req, state)
-            .await
-            .map_err(|e| body_rejection(e.status(), e.body_text()))?;
-        let value: T = rmp_serde::from_slice(&bytes).map_err(msgpack_rejection)?;
-        value.validate().map_err(|errs| validation_rejection("body", &errs))?;
-        return Ok((value, bytes));
-    }
-
     let is_json = req
         .headers()
         .get(header::CONTENT_TYPE)
@@ -91,27 +75,6 @@ fn is_json_content_type(content_type: &str) -> bool {
     let media_type = content_type.split(';').next().unwrap_or_default().trim();
     media_type.eq_ignore_ascii_case("application/json")
         || media_type.split_once('+').is_some_and(|(_, suffix)| suffix.eq_ignore_ascii_case("json"))
-}
-
-fn msgpack_rejection(err: rmp_serde::decode::Error) -> AppError {
-    use rmp_serde::decode::Error as DecodeErr;
-
-    match &err {
-        DecodeErr::InvalidMarkerRead(_)
-        | DecodeErr::InvalidDataRead(_)
-        | DecodeErr::DepthLimitExceeded
-        | DecodeErr::Utf8Error(_) => AppError::invalid("body", "malformed MessagePack payload")
-            .with_internal(format!("rmp_serde wire error: {err}")),
-        _ => {
-            let detail = err.to_string();
-            AppError::censored(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "INVALID_INPUT",
-                format!("Invalid body: {detail}"),
-                detail,
-            )
-        }
-    }
 }
 
 fn body_rejection(status: StatusCode, detail: String) -> AppError {
@@ -153,8 +116,6 @@ mod tests {
 
     use super::{ValidatedBody, ValidatedBodyWithRaw};
     use crate::response::ApiResponse;
-    use crate::web::format::CONTENT_TYPE_MSGPACK;
-    use crate::web::layers::msgpack_negotiation;
     use crate::{Cast, UtcDateTime};
 
     #[derive(Debug, Deserialize, Validate)]
@@ -192,10 +153,9 @@ mod tests {
             .route(
                 "/entities",
                 post(|ValidatedBody(entity): ValidatedBody<DirectEntity>| async move {
-                    ApiResponse::with_status(StatusCode::CREATED, entity)
+                    ApiResponse::created(entity)
                 }),
             )
-            .layer(axum::middleware::from_fn(msgpack_negotiation))
     }
 
     async fn call(content_type: Option<&str>, body: &'static str) -> Response {
@@ -248,43 +208,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn msgpack_roundtrips_directly_into_validated_entity_and_mirrors_format() {
-        #[derive(Serialize)]
-        struct RawInput<'a> {
-            id: &'a str,
-            name: &'a str,
-        }
-
-        let payload =
-            rmp_serde::to_vec_named(&RawInput { id: "1001", name: "Teclado" }).expect("encode");
+    async fn json_roundtrips_directly_into_validated_entity() {
         let req = Request::post("/entities")
-            .header(header::CONTENT_TYPE, CONTENT_TYPE_MSGPACK)
-            .body(Body::from(payload))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"id":"1001","name":"Teclado"}"#))
             .expect("req");
 
         let res = app().oneshot(req).await.expect("ok");
         assert_eq!(res.status(), StatusCode::CREATED);
         let bytes = to_bytes(res.into_body(), usize::MAX).await.expect("bytes");
-        let decoded: Envelope<DirectEntity> = rmp_serde::from_slice(&bytes).expect("msgpack res");
+        let decoded: Envelope<DirectEntity> = serde_json::from_slice(&bytes).expect("json res");
         assert!(decoded.code.is_none() && decoded.cause.is_none());
         let entity = decoded.data.expect("entity data");
         assert_eq!((entity.id.as_str(), entity.name.as_str()), ("1001", "Teclado"));
 
-        let short_name =
-            rmp_serde::to_vec_named(&RawInput { id: "1001", name: "A" }).expect("encode");
         let res_400 = app()
             .oneshot(
                 Request::post("/entities")
-                    .header(header::CONTENT_TYPE, CONTENT_TYPE_MSGPACK)
-                    .body(Body::from(short_name))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"id":"1001","name":"A"}"#))
                     .expect("req"),
             )
             .await
             .expect("ok");
         assert_eq!(res_400.status(), StatusCode::BAD_REQUEST);
         let env_400: Envelope<DirectEntity> =
-            rmp_serde::from_slice(&to_bytes(res_400.into_body(), usize::MAX).await.expect("b"))
-                .expect("msgpack err");
+            serde_json::from_slice(&to_bytes(res_400.into_body(), usize::MAX).await.expect("b"))
+                .expect("json err");
         assert_eq!(env_400.code.as_deref(), Some("INVALID_INPUT"));
         assert!(env_400.cause.is_some());
         assert!(env_400.details.is_some_and(|d| d.contains_key("name")));

@@ -1,5 +1,5 @@
-use engine::web::{PathParam, Router, State, get};
-use engine::{AppResult, Context, UtcDateTime};
+use engine::web::{ApiResponse, PathParam, Router, State, get};
+use engine::{AppResult, UtcDateTime};
 use serde::{Deserialize, Serialize};
 
 use crate::bootstrap::AppContext;
@@ -50,8 +50,6 @@ impl From<Order> for OrderResource {
     }
 }
 
-engine::respond!(Order => OrderResource);
-
 // ── CONTROLADOR HTTP (Solo invoca OrderService inyectado vía State) ───────
 
 pub fn routes() -> Router<AppContext> {
@@ -60,9 +58,9 @@ pub fn routes() -> Router<AppContext> {
 
 #[tracing::instrument(skip_all)]
 async fn get_order(
-    ctx: Context,
     State(orders): State<OrderService>,
     PathParam(id): PathParam<OrderId>,
-) -> AppResult<Order> {
-    orders.get_by_id(&ctx, &id).await
+) -> AppResult<ApiResponse<OrderResource>> {
+    let order = orders.get_by_id(&id).await?;
+    Ok(ApiResponse::ok(OrderResource::from(order)))
 }

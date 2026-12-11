@@ -1,10 +1,9 @@
 use engine::db::{
     BsonExt, Collection, Document, IndexModel, IndexOptions, QueryResult, ReturnDocument,
-    decode_entity, doc, encode_entity, escape_regex,
+    decode_entity, doc, encode_entity, escape_regex, paginate,
 };
 use engine::{AppResult, Mongo, UtcDateTime};
 
-use super::helpers::{paginate, primary_collection, soft_delete_by_id};
 use crate::models::{User, UserId};
 
 const COL: &str = "users";
@@ -32,8 +31,7 @@ pub struct UserStore {
 
 impl UserStore {
     pub fn new() -> AppResult<Self> {
-        let db = Mongo::get(Mongo::DEFAULT)?;
-        Ok(Self { col: primary_collection(&db, COL) })
+        Ok(Self { col: Mongo::collection(COL)? })
     }
 
     #[tracing::instrument(skip_all)]
@@ -132,6 +130,9 @@ impl UserStore {
 
     #[tracing::instrument(skip_all)]
     pub async fn soft_delete(&self, id: &UserId, now: UtcDateTime) -> AppResult<bool> {
-        soft_delete_by_id(&self.col, id, now).await
+        let filter = doc! { "_id": id.to_bson()?, "deleted_at": null };
+        let update = doc! { "$set": { "deleted_at": now.to_bson() } };
+        let res = self.col.update_one(filter, update).await?;
+        Ok(res.matched_count > 0)
     }
 }

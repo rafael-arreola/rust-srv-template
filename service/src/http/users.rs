@@ -1,8 +1,8 @@
+use engine::AppResult;
 use engine::web::{
-    PaginationQuery, PathParam, QueryResult, ReplyExt, Router, State, Status, ValidatedBody,
+    ApiResponse, PaginationQuery, PathParam, QueryResult, Router, State, StatusCode, ValidatedBody,
     ValidatedQuery, get, post,
 };
-use engine::{AppResult, Context};
 use serde::Deserialize;
 use validator::Validate;
 
@@ -10,7 +10,7 @@ use crate::bootstrap::AppContext;
 use crate::models::{User, UserId};
 use crate::services::UserService;
 
-// ── FORM REQUESTS & DIRECT ENTITY RESPONSE ────────────────────────────────
+// ── FORM REQUESTS ─────────────────────────────────────────────────────────
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct CreateUserRequest {
@@ -32,8 +32,6 @@ pub struct UpdateUserRequest {
     pub version: u32,
 }
 
-engine::respond!(User);
-
 // ── CONTROLADOR HTTP (Solo invoca UserService inyectado vía State) ────────
 
 pub fn routes() -> Router<AppContext> {
@@ -44,46 +42,42 @@ pub fn routes() -> Router<AppContext> {
 
 #[tracing::instrument(skip_all)]
 async fn create_user(
-    ctx: Context,
     State(users): State<UserService>,
     ValidatedBody(req): ValidatedBody<CreateUserRequest>,
-) -> AppResult<Status<User>> {
-    users.create(&ctx, req.name, req.email).await.created()
+) -> AppResult<ApiResponse<User>> {
+    Ok(ApiResponse::created(users.create(req.name, req.email).await?))
 }
 
 #[tracing::instrument(skip_all)]
 async fn get_user(
-    ctx: Context,
     State(users): State<UserService>,
     PathParam(id): PathParam<UserId>,
-) -> AppResult<User> {
-    users.find_active(&ctx, &id).await
+) -> AppResult<ApiResponse<User>> {
+    Ok(ApiResponse::ok(users.find_active(&id).await?))
 }
 
 #[tracing::instrument(skip_all)]
 async fn list_users(
-    ctx: Context,
     State(users): State<UserService>,
     ValidatedQuery(query): ValidatedQuery<PaginationQuery>,
-) -> AppResult<QueryResult<User>> {
-    users.list(&ctx, None, query.skip(), query.limit()).await
+) -> AppResult<ApiResponse<QueryResult<User>>> {
+    Ok(ApiResponse::ok(users.list(None, query.skip(), query.limit()).await?))
 }
 
 #[tracing::instrument(skip_all)]
 async fn update_user(
-    ctx: Context,
     State(users): State<UserService>,
     PathParam(id): PathParam<UserId>,
     ValidatedBody(req): ValidatedBody<UpdateUserRequest>,
-) -> AppResult<User> {
-    users.update(&ctx, &id, req.name, req.email, req.version).await
+) -> AppResult<ApiResponse<User>> {
+    Ok(ApiResponse::ok(users.update(&id, req.name, req.email, req.version).await?))
 }
 
 #[tracing::instrument(skip_all)]
 async fn delete_user(
-    ctx: Context,
     State(users): State<UserService>,
     PathParam(id): PathParam<UserId>,
-) -> AppResult<Status> {
-    users.delete(&ctx, &id).await.no_content()
+) -> AppResult<StatusCode> {
+    users.delete(&id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

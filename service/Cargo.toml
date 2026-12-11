@@ -4,15 +4,15 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-# `mongo` y `redis` vienen activos por defecto; puedes desactivar cualquiera con `default-features = false`
-engine = { path = "../engine", features = ["mongo", "redis"] }
+# `auth`, `mongo` y `redis` vienen activos por defecto; usa `default-features = false` para elegir un subconjunto
+engine = { version = "0.1.0", path = "../engine" }
 serde.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 validator.workspace = true
 
 [dev-dependencies]
-engine = { path = "../engine", features = ["testing"] }
+engine = { version = "0.1.0", path = "../engine", features = ["testing"] }
 serde_json.workspace = true
 
 [lints]

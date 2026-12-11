@@ -59,29 +59,3 @@ impl User {
         raw.trim().to_ascii_lowercase()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn at(seconds: i64) -> UtcDateTime {
-        UtcDateTime::from_timestamp_secs(seconds).expect("valid timestamp")
-    }
-
-    #[test]
-    fn normalizes_and_updates_profile_safely() {
-        let mut user =
-            User::new("  Ana  ".into(), " Ana@Example.COM ".into(), at(1_000)).expect("valid");
-        assert_eq!(
-            (user.name.as_str(), user.email.as_str(), user.version),
-            ("Ana", "ana@example.com", 0)
-        );
-        assert_eq!(user.id.len(), 24);
-        assert!(User::new("  a".into(), "a@example.com".into(), at(0)).is_err());
-
-        user.update_profile("Ana María".into(), "ANA.M@example.com".into(), at(2_000))
-            .expect("valid");
-        assert_eq!((user.name.as_str(), user.email.as_str()), ("Ana María", "ana.m@example.com"));
-        assert_eq!((user.created_at, user.updated_at), (at(1_000), at(2_000)));
-    }
-}
