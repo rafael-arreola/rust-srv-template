@@ -26,7 +26,7 @@ pub use stores::{Mongo, MongoDb};
 pub use stores::{Redis, RedisProvider};
 #[cfg(feature = "uuid")]
 pub use types::Uuid;
-pub use types::{Actor, AppError, AppResult, Cast, DelegatedCredential, TraceExt, UtcDateTime};
+pub use types::{AppError, AppResult, Cast, DelegatedCredential, TraceExt, UtcDateTime};
 #[cfg(feature = "mongo")]
 pub use types::{FlexibleId, ObjectId};
 pub use web::ServerLauncher;

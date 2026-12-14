@@ -10,21 +10,21 @@ service/src/
 ├── envs.rs        # Struct Env en OnceLock<Env> + envs::init() / envs::get()?
 ├── bootstrap.rs   # Inicialización de índices, ensamblaje DI y engine::provide!(AppContext => ...)
 ├── routes.rs      # Árbol de rutas (/api/v1) y middlewares de autenticación o cabeceras
-├── models/        # Entidades, alias *Id, objetos de valor e invariantes de dominio
+├── models/        # Entidades, alias *Id, objetos de valor, identidades de dominio e invariantes
 ├── stores/        # Opcional: *Store o *Repository cerrados sobre Mongo
 ├── clients/       # Opcional: *Client hacia APIs externas sobre HttpClient
 ├── services/      # *Service con reglas de negocio y orquestación por DI
-└── http/          # *Request, *Resource opcional, routes() y handlers con ApiResponse
+└── http/          # *Request, *Resource opcional, auth.rs (claims/providers/guards) y handlers con ApiResponse
 ```
 
 | Capa en `service/src/`                            | Responsabilidad que mantendré                                                                                                                                   | Límites y dependencias que tengo prohibidos                                                                                                                     |
 | :------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `main.rs`, `envs.rs`, `bootstrap.rs`, `routes.rs` | Cargaré variables en `envs.rs`, iniciaré singletons en `main.rs`, inyectaré dependencias en `bootstrap.rs` y montaré rutas/reinos en `routes.rs`.               | No leeré `std::env::var` fuera de `engine::env`, no expondré stores ni clientes en `AppContext` y dejaré los fallbacks `404`/`405` a `ServerLauncher`.          |
-| `models/`                                         | Definiré entidades en singular, alias `*Id`, objetos de valor e invariantes usando solo `serde` y tipos puros de `engine` (`Cast`, `UtcDateTime`, `AppError`).  | No importaré `stores/`, `clients/`, `services/`, `http/`, `bootstrap`, `routes`, `engine::db`, `engine::stores`, `engine::web` ni `validator`.                  |
+| `models/`                                         | Definiré entidades en singular, alias `*Id`, objetos de valor, identidades/permisos de auth e invariantes usando solo `serde` y tipos puros de `engine` (`Cast`, `UtcDateTime`, `AppError`). | No importaré `stores/`, `clients/`, `services/`, `http/`, `bootstrap`, `routes`, `engine::db`, `engine::stores`, `engine::web` ni `validator`.                  |
 | `stores/`                                         | Encapsularé consultas e índices (`init_indexes`) sobre `crate::models::*`, `Mongo` y `engine::db`.                                                              | No importaré `services/`, `http/`, `clients/`, `engine::web` ni otro módulo hermano de `stores/`, y no expondré tipos BSON ni `Collection` en firmas `pub`.     |
 | `clients/`                                        | Adaptaré proveedores HTTP externos usando `Http::get()?` y tipos de `crate::models::*`, manteniendo privados los structs del protocolo remoto.                  | No importaré `stores/`, `services/`, `http/`, `engine::db`, `engine::web` ni otro cliente hermano, y no construiré `reqwest::Client` crudo.                     |
 | `services/`                                       | Implementaré lógica de negocio en structs `<Nombre>Service` `#[derive(Clone)]` recibiendo stores, clientes y otros servicios por constructor en `new(...)`.     | No importaré `http/`, `bootstrap`, `routes`, `engine::web` ni `engine::db`, no usaré tipos HTTP (`*Request`, `*Resource`, `*Dto`) y no llamaré `*Store::new(`.  |
-| `http/`                                           | Declararé `*Request` (`Deserialize + Validate`), `*Resource` opcional y `pub fn routes() -> Router<AppContext>`, desarmando los DTO hacia modelos o primitivas. | No importaré `stores/`, `clients/`, `engine::db` ni `Mongo::`, no instanciaré servicios sin `State<*Service>` y no usaré `Query<T>`/`Path<T>` crudos ni `:id`. |
+| `http/`                                           | Declararé `*Request` (`Deserialize + Validate`), `*Resource` opcional, adaptadores de auth (`http/auth.rs` o `http/auth/`) y `pub fn routes() -> Router<AppContext>`, desarmando DTO hacia modelos o primitivas. | No importaré `stores/`, `clients/`, `engine::db` ni `Mongo::`, no instanciaré servicios sin `State<*Service>` y no usaré `Query<T>`/`Path<T>` crudos ni `:id`. |
 
 ## 2. Contratos de Integración con engine
 
@@ -40,11 +40,14 @@ doc.map(decode_entity).transpose()
 ```
 
 - Gestionaré caché opcional con `Redis::remember(&["prefijo", id], ttl_secs, || async { ... })` y `Redis::invalidate(&["prefijo", id])`, y ajustaré timeouts HTTP externos distintos al default de `10s` con `.timeout(...)` en la petición o `Http::init_named_with_timeout` en `main.rs`.
+- Mantendré la separación entre andamios de `engine::web::auth` (`JwksConfig`, `JwksVerifier::verify::<C>`, `AuthProvider`, `TokenAuthProvider<I>`, `Auth<I>`, `AuthGuard`, `RouterAuthExt`, `RouterGuardExt`) y reglas del microservicio:
+  - Declararé mis tipos de identidad y permisos puros en `service/src/models/auth.rs` (sin dependencias de `engine::web`, reutilizables en `services/`), y mis structs de claims del IdP, implementaciones de `AuthProvider` y reglas `AuthGuard` en `service/src/http/auth.rs` (o `service/src/http/auth/` si hay múltiples conectores).
+  - Inicializaré proveedores asíncronos (como `JwksVerifier::new(config).await?`) en `main.rs` o en un `routes::build` `async`, sin guardar proveedores de auth ni clientes HTTP en `AppContext` (`bootstrap.rs`).
 - Cuando proteja rutas en `routes.rs`, aplicaré la extensión correspondiente sobre `Router<AppContext>` y extraeré en el handler únicamente lo que necesite:
-  - Aplicaré `.with_jwt_auth(provider)` (por ejemplo, `JwtJwksAuthProvider::new(JwtJwksConfig::auth0(domain, audience)).await?`) o `.with_header_auth(header, provider)` (`TokenAuthProvider`) para habilitar los extractores `Actor` y `AuthPrincipal`.
+  - Aplicaré `.with_bearer_auth(provider)` o `.with_header_auth(header, provider)` (con `AuthProvider` propio sobre `JwksVerifier` o `TokenAuthProvider`) para inyectar y extraer `Auth<MiIdentidad>`.
   - Aplicaré `.with_relay_auth(provider)` cuando además necesite extraer `DelegatedCredential` con el Bearer original para reenviarlo a otra API.
-  - Aplicaré `.with_task_auth(secret)` en endpoints internos consumidos por colas o workers con Bearer estático, y `.require_header::<T>(header)` (`T: TryFrom<&str, Error = AppError>`) para extraer `Extension<T>`.
-  - Aplicaré RBAC con `Policy` y `RequirePermissionExt`; si dos métodos HTTP en la misma ruta exigen permisos distintos, declararé cada verbo en su propio `Router` y los uniré con `.merge(...)` para que la capa de uno no afecte al otro.
+  - Aplicaré `.with_task_auth(secret)` en endpoints internos consumidos por colas o workers con Bearer estático (`Auth<TaskAuth>`), y `.require_header::<T>(header)` (`T: TryFrom<&str, Error = AppError>`) para extraer `Extension<T>`.
+  - Aplicaré autorización de negocio mediante `RouterGuardExt`: `.guard(mi_guard)` (`AuthGuard` que recibe `&MiIdentidad` y `&RequestParts`) o `.require(|id: &MiIdentidad| ...)` para predicados en línea; si dos métodos HTTP en la misma ruta exigen guardas distintas, declararé cada verbo en su propio `Router` y los uniré con `.merge(...)` para que la capa de uno no afecte al otro.
 
 ## 3. Contratos HTTP, Errores y Verificación
 

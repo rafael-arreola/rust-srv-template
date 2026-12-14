@@ -17,8 +17,8 @@ pub use axum::{
 
 #[cfg(feature = "auth")]
 pub use self::auth::{
-    AuthPrincipal, AuthProvider, JwtJwksAuthProvider, JwtJwksClaims, JwtJwksConfig, Policy,
-    RequirePermissionExt, RouterAuthExt, TokenAuthProvider,
+    Auth, AuthGuard, AuthProvider, JwksConfig, JwksVerifier, JwtAlgorithm, RequestParts,
+    RouterAuthExt, RouterGuardExt, TaskAuth, TokenAuthProvider,
 };
 #[cfg(feature = "multipart")]
 pub use self::extractors::{FieldData, TryFromMultipart, ValidatedMultipart};

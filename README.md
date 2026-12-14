@@ -17,9 +17,9 @@ rust-srv-template/
 ├── engine/                     # Motor técnico reutilizable (runtime, types, stores, web)
 │   └── src/
 │       ├── runtime/            # Parsers tipados engine::env, Registry<T> interno y telemetría OTEL/GCP
-│       ├── types/              # Cast<String, Db>, UtcDateTime, Actor, DelegatedCredential, AppError inmutable
+│       ├── types/              # Cast<String, Db>, UtcDateTime, DelegatedCredential, AppError inmutable
 │       ├── stores/             # Singletons Mongo (collection/paginate/scope), Redis, Http y QueryResult
-│       └── web/                # ServerLauncher, layers, extractors, ApiResponse, FileResponse, auth/RBAC, provide!
+│       └── web/                # ServerLauncher, layers, extractors, ApiResponse, FileResponse, auth/guards, provide!
 └── service/                    # Código del microservicio de negocio
     └── src/
         ├── main.rs             # Arranque limpio: engine::boot, envs::init, Telemetry, Mongo, Redis, Http
@@ -43,7 +43,7 @@ Cliente HTTP ─▶ http/ (ValidatedBody / ApiResponse) ─▶ services/ (*Servi
 
 - **Modelo único (`Cast<String, Db>` y `UtcDateTime`)**: cada entidad se define una sola vez en `service/src/models/`. `Cast<String, Db>` se usa únicamente cuando el tipo JSON/aplicación difiere del tipo almacenado en BD (`ObjectId`, `FlexibleId`, `Uuid`, `i64`/`i32`/`u64`).
 - **Almacenes cerrados (`service/src/stores/`)**: cada `*Store` (o `*Repository`) obtiene su colección con lectura en primario mediante `Mongo::collection("users")?` dentro de `new()` (con `Mongo::db()?` y variantes `_named` para sesiones o múltiples bases), pagina en paralelo con `engine::db::paginate`, y trabaja sobre `mongodb::Collection<Document>` usando `encode_entity`/`decode_entity` sin exponer `Document`, `Bson` ni `Collection` en su API pública. En pruebas de integración paralelas, `Mongo::scope(db.clone(), async { ... })` aísla la instancia por tarea.
-- **Inyección de dependencias (`bootstrap.rs` -> `services/` -> `http/`)**: `bootstrap.rs` ensambla los `*Service` y los expone con `engine::provide!`; los handlers en `http/` reciben `State<*Service>` y extraen `Actor`, `DelegatedCredential` o `Extension<T>` de forma declarativa solo cuando el caso de uso los necesita.
+- **Inyección de dependencias (`bootstrap.rs` -> `services/` -> `http/`)**: `bootstrap.rs` ensambla los `*Service` y los expone con `engine::provide!`; los handlers en `http/` reciben `State<*Service>` y extraen `Auth<I>`, `DelegatedCredential` o `Extension<T>` de forma declarativa solo cuando el caso de uso los necesita.
 - **Sobre HTTP JSON uniforme (`engine::web::response`)**:
   - Éxito (`200`, `201`, etc. con `ApiResponse::ok`, `ApiResponse::created`, `ApiResponse::with_status`): `{ "trace_id": "...", "data": ... }`
   - Paginado (`ApiResponse<QueryResult<T>>`): `{ "trace_id": "...", "data": { "items": [...], "total": 42 } }`
@@ -54,7 +54,7 @@ Cliente HTTP ─▶ http/ (ValidatedBody / ApiResponse) ─▶ services/ (*Servi
 
 ## Autenticación y Reinos
 
-`engine::web::auth` (habilitada por la feature opcional `auth`, activa por defecto) provee `JwtJwksConfig::auth0(domain, audience)` + `JwtJwksAuthProvider`, `TokenAuthProvider`, `DelegatedCredential` (relay) y RBAC por ruta (`Policy` / `RequirePermissionExt`). En `service/src/routes.rs` puedes montar múltiples reinos (`/api/v1/ui`, `/api/v1/xb`, `/api/v1/b2b`, `/api/v1/worker`) pasando el proveedor directamente a `.with_jwt_auth(provider)`, `.with_relay_auth(provider)`, `.with_header_auth("x-api-key", provider)` o `.with_task_auth(secret)`, y requerir headers tipados con `.require_header::<T>("x-country")` (inyectados en `Extension<T>`). En el template base los endpoints de ejemplo quedan abiertos hasta que el servicio conecte su proveedor real.
+`engine::web::auth` (habilitada por la feature opcional `auth`, activa por defecto) provee el motor JWKS (`JwksConfig`, `JwksVerifier::verify::<C>`) y los andamios `AuthProvider`, `TokenAuthProvider<I>`, `Auth<I>`, `DelegatedCredential` (relay) y `AuthGuard` / `RouterGuardExt` (`.guard(...)`, `.require(...)`). El servicio declara sus propios claims, identidades de dominio (`models/auth.rs`) y reglas de extracción/autorización (`http/auth.rs`). En `service/src/routes.rs` puedes montar múltiples reinos (`/api/v1/ui`, `/api/v1/xb`, `/api/v1/b2b`, `/api/v1/worker`) pasando cada proveedor a `.with_bearer_auth(provider)`, `.with_relay_auth(provider)`, `.with_header_auth("x-api-key", provider)` o `.with_task_auth(secret)`, y requerir headers tipados con `.require_header::<T>("x-country")` (inyectados en `Extension<T>`). En el template base los endpoints de ejemplo quedan abiertos hasta que el servicio conecte su proveedor real.
 
 ## Features de `engine`
 
