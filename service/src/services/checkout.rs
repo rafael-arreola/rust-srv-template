@@ -14,10 +14,31 @@ pub struct CheckoutService {
 }
 
 impl CheckoutService {
+    /// Inicializa el servicio orquestador de checkout.
+    ///
+    /// # Parámetros
+    /// - `users`: servicio `UserService` para validar al comprador.
+    /// - `orders`: servicio `OrderService` para persistir la orden.
+    /// - `carrier`: cliente opcional `CarrierClient` para integraciones de envío.
+    ///
+    /// # Retorno
+    /// Devuelve una instancia de `CheckoutService`.
     pub fn new(users: UserService, orders: OrderService, carrier: Option<CarrierClient>) -> Self {
         Self { users, orders, carrier }
     }
 
+    /// Ejecuta el flujo de checkout verificando que el usuario esté activo antes de registrar la orden.
+    ///
+    /// # Parámetros
+    /// - `user_id`: identificador `UserId` del usuario que compra.
+    /// - `idempotency_key`: llave de idempotencia de la operación.
+    /// - `items`: artículos `OrderItem` a incluir en la orden.
+    ///
+    /// # Retorno
+    /// Devuelve la `Order` creada o recuperada por idempotencia.
+    ///
+    /// # Errores
+    /// Retorna `AppError::business_rule` si `user_id` no corresponde a un usuario activo, o propaga errores de `OrderService::place`.
     #[tracing::instrument(skip_all, fields(%user_id))]
     pub async fn execute(
         &self,

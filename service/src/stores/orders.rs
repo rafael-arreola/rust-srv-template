@@ -23,10 +23,24 @@ pub struct OrderStore {
 }
 
 impl OrderStore {
+    /// Inicializa el almacén sobre la colección `orders` con lectura en primario.
+    ///
+    /// # Retorno
+    /// Devuelve una instancia de `OrderStore`.
+    ///
+    /// # Errores
+    /// Retorna error si la conexión `Mongo` no ha sido inicializada.
     pub fn new() -> AppResult<Self> {
         Ok(Self { col: Mongo::collection(COL)? })
     }
 
+    /// Crea el índice único por `(user_id, idempotency_key)` en la colección `orders`.
+    ///
+    /// # Retorno
+    /// Devuelve `Ok(())` cuando el índice queda asegurado.
+    ///
+    /// # Errores
+    /// Retorna `AppError::database` si falla la creación del índice en MongoDB.
     #[tracing::instrument(skip_all)]
     pub async fn init_indexes(&self) -> AppResult<()> {
         let index = IndexModel::builder()
@@ -42,6 +56,16 @@ impl OrderStore {
         Ok(())
     }
 
+    /// Inserta una orden de forma idempotente respecto a `(user_id, idempotency_key)`.
+    ///
+    /// # Parámetros
+    /// - `order`: entidad `Order` a registrar.
+    ///
+    /// # Retorno
+    /// Devuelve `PlaceOutcome::Inserted` si se insertó o `PlaceOutcome::AlreadyPlaced(Order)` con la orden existente si la llave ya existía.
+    ///
+    /// # Errores
+    /// Retorna `AppError::database` si falla la serialización, la lectura de la orden previa o MongoDB.
     #[tracing::instrument(skip_all)]
     pub async fn insert_idempotent(&self, order: &Order) -> AppResult<PlaceOutcome> {
         match self.col.insert_one(encode_entity(order)?).await {
@@ -66,6 +90,16 @@ impl OrderStore {
         }
     }
 
+    /// Busca una orden por su identificador.
+    ///
+    /// # Parámetros
+    /// - `id`: identificador `OrderId` de la orden.
+    ///
+    /// # Retorno
+    /// Devuelve `Some(Order)` si existe o `None` en caso contrario.
+    ///
+    /// # Errores
+    /// Retorna error si `id` no puede convertirse a BSON o falla la consulta/decodificación.
     #[tracing::instrument(skip_all)]
     pub async fn find_by_id(&self, id: &OrderId) -> AppResult<Option<Order>> {
         let doc = self.col.find_one(doc! { "_id": id.to_bson()? }).await?;

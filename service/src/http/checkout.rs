@@ -9,35 +9,36 @@ use crate::services::CheckoutService;
 
 // ── FORM REQUESTS & JSON RESOURCES ────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
-pub struct CheckoutItemRequest {
+// `Serialize` es requerido por `validator` al validar `length` sobre `Vec<CheckoutItemRequest>`.
+#[derive(Debug, Serialize, Deserialize, Validate)]
+struct CheckoutItemRequest {
     #[validate(length(min = 1, message = "Item name is required"))]
-    pub name: String,
+    name: String,
 
     #[validate(range(min = 1, message = "Quantity must be at least 1"))]
-    pub quantity: u32,
+    quantity: u32,
 
-    pub unit_price: Money,
+    unit_price: Money,
 }
 
 #[derive(Debug, Deserialize, Validate)]
-pub struct CheckoutRequest {
-    pub user_id: UserId,
+struct CheckoutRequest {
+    user_id: UserId,
 
     #[validate(length(min = 1, max = 128, message = "idempotency_key must be 1-128 characters"))]
-    pub idempotency_key: String,
+    idempotency_key: String,
 
     #[validate(length(min = 1, message = "At least one item is required"), nested)]
-    pub items: Vec<CheckoutItemRequest>,
+    items: Vec<CheckoutItemRequest>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CheckoutResource {
-    pub order_id: OrderId,
-    pub user_id: UserId,
-    pub total: Money,
-    pub items_count: usize,
-    pub status: OrderStatus,
+#[derive(Debug, Clone, Serialize)]
+struct CheckoutResource {
+    order_id: OrderId,
+    user_id: UserId,
+    total: Money,
+    items_count: usize,
+    status: OrderStatus,
 }
 
 impl From<Order> for CheckoutResource {
@@ -55,10 +56,24 @@ impl From<Order> for CheckoutResource {
 
 // ── CONTROLADOR HTTP (Solo invoca CheckoutService inyectado vía State) ────
 
+/// Registra las rutas HTTP del flujo de checkout.
+///
+/// # Retorno
+/// Devuelve un `Router<AppContext>` con el endpoint de ejecución de checkout.
 pub fn routes() -> Router<AppContext> {
     Router::new().route("/", post(execute_checkout))
 }
 
+/// Ejecuta un checkout transformando los artículos validados en `OrderItem`.
+///
+/// # Parámetros
+/// - `req`: carga JSON con `user_id`, `idempotency_key` y `items`.
+///
+/// # Retorno
+/// Devuelve `201 CREATED` con `ApiResponse<CheckoutResource>`.
+///
+/// # Errores
+/// Retorna `AppError::invalid` (`400`), `AppError::business_rule` (`422`) o `AppError::already_exists` (`409`) ante conflictos de idempotencia.
 #[tracing::instrument(skip_all)]
 async fn execute_checkout(
     State(checkout): State<CheckoutService>,

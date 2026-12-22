@@ -1,6 +1,6 @@
 use engine::web::{ApiResponse, PathParam, Router, State, get};
 use engine::{AppResult, UtcDateTime};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::bootstrap::AppContext;
 use crate::models::{Money, Order, OrderId, OrderItem, OrderStatus, UserId};
@@ -8,12 +8,12 @@ use crate::services::OrderService;
 
 // ── JSON RESOURCES ────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OrderItemResource {
-    pub name: String,
-    pub quantity: u32,
-    pub unit_price: Money,
-    pub total: Money,
+#[derive(Debug, Clone, Serialize)]
+struct OrderItemResource {
+    name: String,
+    quantity: u32,
+    unit_price: Money,
+    total: Money,
 }
 
 impl From<OrderItem> for OrderItemResource {
@@ -27,14 +27,14 @@ impl From<OrderItem> for OrderItemResource {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OrderResource {
-    pub id: OrderId,
-    pub user_id: UserId,
-    pub items: Vec<OrderItemResource>,
-    pub total: Money,
-    pub status: OrderStatus,
-    pub created_at: UtcDateTime,
+#[derive(Debug, Clone, Serialize)]
+struct OrderResource {
+    id: OrderId,
+    user_id: UserId,
+    items: Vec<OrderItemResource>,
+    total: Money,
+    status: OrderStatus,
+    created_at: UtcDateTime,
 }
 
 impl From<Order> for OrderResource {
@@ -52,10 +52,24 @@ impl From<Order> for OrderResource {
 
 // ── CONTROLADOR HTTP (Solo invoca OrderService inyectado vía State) ───────
 
+/// Registra las rutas HTTP del dominio de órdenes.
+///
+/// # Retorno
+/// Devuelve un `Router<AppContext>` con la consulta individual por identificador.
 pub fn routes() -> Router<AppContext> {
     Router::new().route("/{id}", get(get_order))
 }
 
+/// Obtiene el detalle de una orden proyectada en `OrderResource`.
+///
+/// # Parámetros
+/// - `id`: identificador `OrderId` tomado de la ruta `{id}`.
+///
+/// # Retorno
+/// Devuelve `200 OK` con `ApiResponse<OrderResource>`.
+///
+/// # Errores
+/// Retorna `AppError::not_found` (`404`) si la orden no existe.
 #[tracing::instrument(skip_all)]
 async fn get_order(
     State(orders): State<OrderService>,

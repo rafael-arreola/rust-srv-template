@@ -36,6 +36,17 @@ pub struct CarrierClient {
 }
 
 impl CarrierClient {
+    /// Inicializa el cliente HTTP del proveedor externo usando el singleton `Http`.
+    ///
+    /// # Parámetros
+    /// - `base_url`: URL base del API del carrier (sin exigir barra final).
+    /// - `api_key`: credencial Bearer para autenticar las peticiones salientes.
+    ///
+    /// # Retorno
+    /// Devuelve una instancia lista de `CarrierClient`.
+    ///
+    /// # Errores
+    /// Retorna `AppError::internal` si `api_key` está vacía o `Http` no ha sido inicializado.
     pub fn new(base_url: impl Into<String>, api_key: String) -> AppResult<Self> {
         if api_key.trim().is_empty() {
             return Err(AppError::internal("Carrier API key is empty"));
@@ -44,6 +55,20 @@ impl CarrierClient {
         Ok(Self { client, base_url: base_url.into().trim_end_matches('/').to_string(), api_key })
     }
 
+    /// Solicita la creación de un envío en el API externo del carrier.
+    ///
+    /// # Parámetros
+    /// - `destination_country`: país destino (`Country`).
+    /// - `destination_address`: dirección de entrega.
+    /// - `recipient_name`: nombre del destinatario.
+    /// - `recipient_phone`: teléfono opcional del destinatario.
+    /// - `package_weight`: peso del paquete en kilogramos (`Kilograms`).
+    ///
+    /// # Retorno
+    /// Devuelve `ShipmentTicket` con número de rastreo, estatus y entrega estimada opcional.
+    ///
+    /// # Errores
+    /// Retorna `AppError::external_service` si falla el transporte, el HTTP no es `2xx` o el cuerpo no coincide con el esquema esperado.
     #[tracing::instrument(skip_all)]
     pub async fn create_shipment(
         &self,

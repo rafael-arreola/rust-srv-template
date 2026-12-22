@@ -137,7 +137,7 @@ async fn connect(app_name: &str, mongo_url: &str, mongo_db: &str) -> AppResult<M
         .map_err(|e| AppError::database(format!("Failed to parse MongoDB URI: {e}")))?;
 
     client_options.app_name = Some(app_name.to_string());
-    client_options.connect_timeout = Some(Duration::from_secs(3));
+    client_options.connect_timeout = Some(Duration::from_secs(10));
     client_options.server_selection_timeout = Some(Duration::from_secs(10));
     client_options.selection_criteria.get_or_insert_with(|| {
         SelectionCriteria::ReadPreference(ReadPreference::SecondaryPreferred { options: None })
