@@ -30,6 +30,7 @@ pub struct JwksConfig {
 }
 
 impl JwksConfig {
+    /// Crea una configuración base apuntando a `jwks_url` con `RS256` y sin validación fija de `iss`/`aud`.
     pub fn new(jwks_url: impl Into<String>) -> Self {
         Self {
             jwks_url: jwks_url.into(),
@@ -39,6 +40,7 @@ impl JwksConfig {
         }
     }
 
+    /// Atajo para tenants de Auth0 normalizando dominio, `jwks_url`, `issuer` y audiencia opcional.
     pub fn auth0(domain: &str, audience: impl Into<String>) -> Self {
         let host = domain.trim().trim_start_matches("https://").trim_end_matches('/');
         let aud = audience.into();
@@ -51,6 +53,7 @@ impl JwksConfig {
         }
     }
 
+    /// Exige que el claim `iss` coincida con `issuer` (cadena vacía desactiva la validación).
     #[must_use]
     pub fn with_issuer(mut self, issuer: impl Into<String>) -> Self {
         let raw = issuer.into();
@@ -59,6 +62,7 @@ impl JwksConfig {
         self
     }
 
+    /// Exige que el claim `aud` incluya al menos una de las audiencias indicadas.
     #[must_use]
     pub fn with_audiences<I, S>(mut self, audiences: I) -> Self
     where
@@ -69,6 +73,7 @@ impl JwksConfig {
         self
     }
 
+    /// Sobrescribe la lista de algoritmos asimétricos permitidos (rechaza HMAC).
     #[must_use]
     pub fn with_algorithms<I>(mut self, algorithms: I) -> Self
     where
@@ -113,6 +118,12 @@ struct JwksState {
 pub struct JwksVerifier(Arc<JwksState>);
 
 impl JwksVerifier {
+    /// Descarga las llaves iniciales usando `http` (heredando `USER_AGENT` y timeouts), mantiene caché
+    /// por `15m` y aplica refresco single-flight con cooldown de `30s` ante `kid` desconocido.
+    ///
+    /// # Errores
+    /// Retorna `AppError::internal` si la configuración carece de URL o algoritmos asimétricos, o
+    /// `AppError::timeout`/`AppError::external_service` si falla la descarga inicial del JWKS.
     pub async fn new(config: JwksConfig, http: HttpClient) -> AppResult<Self> {
         let jwks_url = config.jwks_url.trim().to_string();
         if jwks_url.is_empty() {

@@ -18,16 +18,20 @@ use crate::error::AppError;
 
 /// Contrato de puente entre la vista Rust/JSON (`String`) y su representación nativa en BD (`Db`).
 pub trait DbRepr: Sized {
+    /// Valida la cadena recibida en aplicación o JSON antes de construir `Cast<Db>`.
     #[inline]
     fn validate(app: &str) -> Result<(), String> {
         Self::to_db(app).map(|_| ())
     }
+    /// Convierte la cadena al tipo nativo de almacenamiento `Db`.
     fn to_db(app: &str) -> Result<Self, String>;
+    /// Convierte el valor nativo leído de la base de datos a su representación `String` canónica.
     fn from_db(db: Self) -> Result<String, String>;
 }
 
-/// Tipos de identificador capaces de generarse automáticamente desde `Cast::generate()` / `MiId::generate()`.
+/// Tipos de identificador capaces de generarse automáticamente desde `Cast::generate()` o `MiId::generate()`.
 pub trait GenerateId: DbRepr {
+    /// Genera un nuevo identificador válido en su representación `String`.
     fn generate() -> String;
 }
 
@@ -155,13 +159,17 @@ impl GenerateId for ObjectId {
     }
 }
 
-/// Traductor declarativo de formato: en memoria/JSON opera como `String` y hacia la BD traduce `Db`.
+/// Traductor declarativo de formato mediante `serde::is_human_readable()`.
+///
+/// En memoria y JSON opera como `String`; en formatos binarios como `mongodb::Collection<T>`
+/// serializa y deserializa usando el tipo nativo `Db`.
 pub struct Cast<Db> {
     value: String,
     _db: PhantomData<fn() -> Db>,
 }
 
 impl<Db: GenerateId> Cast<Db> {
+    /// Genera un identificador nuevo usando la estrategia por defecto de `Db`.
     #[inline]
     pub fn generate() -> Self {
         Self { value: Db::generate(), _db: PhantomData }
@@ -176,6 +184,7 @@ impl<Db: GenerateId> Default for Cast<Db> {
 
 #[cfg(feature = "mongo")]
 impl Cast<ObjectId> {
+    /// Envuelve un `ObjectId` nativo conservando su representación hexadecimal.
     #[inline]
     pub fn from_oid(oid: ObjectId) -> Self {
         Self { value: oid.to_hex(), _db: PhantomData }
@@ -196,6 +205,7 @@ impl Cast<Uuid> {
         Self { value: Uuid::new_v4().hyphenated().to_string(), _db: PhantomData }
     }
 
+    /// Envuelve un `Uuid` nativo en formato con guiones.
     #[inline]
     pub fn from_uuid(id: Uuid) -> Self {
         Self { value: id.hyphenated().to_string(), _db: PhantomData }
@@ -203,6 +213,10 @@ impl Cast<Uuid> {
 }
 
 impl<Db: DbRepr> Cast<Db> {
+    /// Valida y envuelve una cadena según las reglas de `Db`.
+    ///
+    /// # Errores
+    /// Retorna `AppError::invalid` (`400`) si la cadena no cumple el formato esperado por `Db`.
     pub fn parse(value: impl Into<String>) -> Result<Self, AppError> {
         let value = value.into();
         Db::validate(&value).map_err(|reason| AppError::invalid("id", reason))?;
@@ -210,22 +224,30 @@ impl<Db: DbRepr> Cast<Db> {
     }
 
     /// Reconstruye `Cast<Db>` directamente desde el valor nativo leído del driver de BD.
+    ///
+    /// # Errores
+    /// Retorna `AppError::database` si el valor almacenado no puede convertirse a `String`.
     pub fn from_db(db_value: Db) -> Result<Self, AppError> {
         let value = Db::from_db(db_value).map_err(AppError::database)?;
         Ok(Self { value, _db: PhantomData })
     }
 
+    /// Devuelve la representación textual subyacente.
     #[inline]
     pub fn as_str(&self) -> &str {
         &self.value
     }
 
+    /// Consume el wrapper y devuelve la cadena subyacente.
     #[inline]
     pub fn into_inner(self) -> String {
         self.value
     }
 
     /// Devuelve el valor convertido al tipo nativo de la BD (`ObjectId`, `FlexibleId`, `Uuid`, `i64`).
+    ///
+    /// # Errores
+    /// Retorna `AppError::invalid` (`400`) si la cadena almacenada deja de ser válida para `Db`.
     pub fn to_db(&self) -> Result<Db, AppError> {
         Db::to_db(&self.value).map_err(|reason| AppError::invalid("id", reason))
     }

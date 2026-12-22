@@ -53,9 +53,6 @@ impl From<Order> for OrderResource {
 // ── CONTROLADOR HTTP (Solo invoca OrderService inyectado vía State) ───────
 
 /// Registra las rutas HTTP del dominio de órdenes.
-///
-/// # Retorno
-/// Devuelve un `Router<AppContext>` con la consulta individual por identificador.
 pub fn routes() -> Router<AppContext> {
     Router::new().route("/{id}", get(get_order))
 }

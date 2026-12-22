@@ -10,6 +10,8 @@ use validator::Validate;
 use super::validation_rejection;
 use crate::error::AppError;
 
+/// Extractor JSON que exige `Content-Type: application/json` (o `+json`), deserializa `T` y ejecuta
+/// `validator::Validate`, traduciendo cualquier rechazo al sobre uniforme `AppError`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ValidatedBody<T>(pub T);
 

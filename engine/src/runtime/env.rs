@@ -2,17 +2,22 @@ use std::env;
 
 use crate::error::AppError;
 
+/// Errores de lectura o validación de variables de entorno en el arranque del servicio.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
+    /// Falta una variable obligatoria o quedó vacía tras recortar espacios y comillas.
     #[error("Required environment variable '{name}' is missing or empty")]
     Missing { name: &'static str },
 
+    /// El valor de la variable no contiene UTF-8 válido.
     #[error("Environment variable '{name}' must contain valid UTF-8")]
     NotUnicode { name: &'static str },
 
+    /// El valor no cumple el formato o restricción de su tipo `EnvValue`.
     #[error("Environment variable '{name}' has an invalid value")]
     Invalid { name: &'static str },
 
+    /// Ocurrió un error al leer o parsear el archivo `.env` local.
     #[error("Failed to load .env configuration file")]
     EnvironmentFile,
 }
@@ -34,7 +39,11 @@ pub fn load_dotenv() -> Result<(), ConfigError> {
 }
 
 /// Tipo parseable desde una variable de entorno recortada y sin comillas envolventes.
+///
+/// Los enteros sin signo (`u16`, `u32`, `u64`, `usize`) exigen valores mayores a `0`, y
+/// `Vec<String>` separa por comas rechazando elementos vacíos y eliminando duplicados.
 pub trait EnvValue: Sized {
+    /// Intenta convertir la cadena limpia al tipo destino.
     fn parse_env(raw: &str) -> Option<Self>;
 }
 

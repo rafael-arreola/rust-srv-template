@@ -10,12 +10,6 @@ pub struct UserService {
 
 impl UserService {
     /// Inicializa el servicio de usuarios.
-    ///
-    /// # Parámetros
-    /// - `store`: almacén `UserStore` inyectado.
-    ///
-    /// # Retorno
-    /// Devuelve una instancia de `UserService`.
     pub fn new(store: UserStore) -> Self {
         Self { store }
     }

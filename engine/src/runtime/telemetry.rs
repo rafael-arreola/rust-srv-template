@@ -23,12 +23,17 @@ use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt};
 
 use crate::error::{AppError, AppResult};
 
+/// Guarda de ciclo de vida del proveedor de trazas OpenTelemetry.
+///
+/// Ejecuta un cierre ordenado automático en `Drop`; también permite invocarlo explícitamente con
+/// [`TracerGuard::shutdown`].
 pub struct TracerGuard {
     provider: SdkTracerProvider,
     closed: AtomicBool,
 }
 
 impl TracerGuard {
+    /// Vacía y cierra el proveedor de trazas de forma idempotente.
     pub fn shutdown(&self) {
         if !self.closed.swap(true, Ordering::SeqCst)
             && let Err(e) = self.provider.shutdown()
@@ -53,28 +58,36 @@ pub struct Telemetry<'a> {
 }
 
 impl<'a> Telemetry<'a> {
+    /// Crea la configuración base para `service_name` (`env = "DEV"`, `level = "info"`, sin `project_id`).
     pub fn new(service_name: &'a str) -> Self {
         Self { service_name, service_env: "DEV", project_id: "", level: "info" }
     }
 
+    /// Define el entorno de despliegue reportado en los atributos del recurso OTEL.
     #[must_use]
     pub fn env(mut self, service_env: &'a str) -> Self {
         self.service_env = service_env;
         self
     }
 
+    /// Define el ID de proyecto de Google Cloud para exportar trazas y correlacionar Cloud Logging.
     #[must_use]
     pub fn project_id(mut self, project_id: &'a str) -> Self {
         self.project_id = project_id;
         self
     }
 
+    /// Ajusta el nivel base de logs (`info`, `debug`, `warn`, `error`) manteniendo ruido bajo en crates HTTP.
     #[must_use]
     pub fn level(mut self, level: &'a str) -> Self {
         self.level = level;
         self
     }
 
+    /// Inicializa el subscriber global de `tracing` y el exportador de trazas.
+    ///
+    /// Si `project_id` está vacío o falla la conexión con GCP, degrada a logs `fmt` locales con un
+    /// tracer local para no impedir el arranque en desarrollo.
     pub async fn init(self) -> AppResult<TracerGuard> {
         init_tracing(self.service_name, self.service_env, self.project_id, self.level).await
     }
@@ -169,6 +182,7 @@ async fn build_gcp_tracer(
     Ok((tracer, provider))
 }
 
+/// Formateador JSON de `tracing` compatible con Google Cloud Logging y correlación de Cloud Trace.
 pub struct CloudLoggingFormat {
     project_id: String,
 }
@@ -179,6 +193,7 @@ const RFC3339_MICROS_CONFIG: EncodedConfig = Iso8601Config::DEFAULT
 const RFC3339_MICROS: Iso8601<RFC3339_MICROS_CONFIG> = Iso8601;
 
 impl CloudLoggingFormat {
+    /// Crea el formateador asociando los logs al proyecto `project_id`.
     pub fn new(project_id: impl Into<String>) -> Self {
         Self { project_id: project_id.into() }
     }

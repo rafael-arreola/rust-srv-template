@@ -21,6 +21,10 @@ pub struct User {
 }
 
 impl User {
+    /// Construye un usuario activo nuevo normalizando `name` y `email` con `version = 0`.
+    ///
+    /// # Errores
+    /// Retorna `AppError::invalid` (`400`) si `name` tiene menos de 2 caracteres.
     pub fn new(name: String, email: String, now: UtcDateTime) -> AppResult<Self> {
         Ok(Self {
             id: UserId::generate(),
@@ -33,6 +37,10 @@ impl User {
         })
     }
 
+    /// Actualiza `name`, `email` y `updated_at` aplicando las mismas reglas de normalización.
+    ///
+    /// # Errores
+    /// Retorna `AppError::invalid` (`400`) si `name` tiene menos de 2 caracteres.
     pub fn update_profile(
         &mut self,
         name: String,

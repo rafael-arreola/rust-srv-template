@@ -22,6 +22,12 @@ engine::provide!(AppContext =>
 );
 
 impl AppContext {
+    /// Ensambla stores, asegura índices en paralelo, inicializa clientes opcionales y construye los
+    /// servicios de negocio listos para inyectarse en Axum vía `State<*Service>`.
+    ///
+    /// # Errores
+    /// Retorna `AppError::database` si falla la creación de índices o `AppError::internal` si alguna
+    /// integración opcional tiene configuración inválida.
     pub async fn init(db: &MongoDb, http: &HttpClient) -> AppResult<Self> {
         let env = envs::get()?;
 

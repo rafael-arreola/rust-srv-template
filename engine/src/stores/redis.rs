@@ -26,12 +26,14 @@ impl fmt::Debug for RedisProvider {
 }
 
 impl RedisProvider {
+    /// Conecta a Redis y traduce cualquier fallo de conexión a `AppError::database` (`500`).
     pub async fn connect(url: &str, prefix: &str) -> AppResult<Self> {
         Self::new(url, prefix)
             .await
             .map_err(|e| AppError::database(format!("Failed to connect Redis: {e}")))
     }
 
+    /// Abre una conexión multiplexada con timeout de `5s`, `PING` de validación y hasta `3` intentos.
     pub async fn new(url: &str, prefix: &str) -> Result<Self, redis::RedisError> {
         let normalized_prefix = prefix.trim().trim_matches(':').to_string();
         let client = redis::Client::open(url)?;
@@ -70,21 +72,25 @@ impl RedisProvider {
         Ok(conn)
     }
 
+    /// Devuelve una copia clonable de la conexión multiplexada para ejecutar comandos nativos de `redis`.
     #[inline]
     pub fn conn(&self) -> MultiplexedConnection {
         self.connection.clone()
     }
 
+    /// Devuelve el prefijo normalizado aplicado a todas las llaves.
     #[inline]
     pub fn prefix(&self) -> &str {
         &self.prefix
     }
 
+    /// Compone una llave namespaced uniendo `parts` con `:` y anteponiendo `prefix` si no está vacío.
     pub fn key(&self, parts: &[&str]) -> String {
         let joined = parts.join(":");
         if self.prefix.is_empty() { joined } else { format!("{}:{joined}", self.prefix) }
     }
 
+    /// Elimina la llave compuesta por `parts`.
     pub async fn del_parts(&self, parts: &[&str]) -> AppResult<()> {
         let key = self.key(parts);
         let mut conn = self.conn();
@@ -95,6 +101,7 @@ impl RedisProvider {
         Ok(())
     }
 
+    /// Lee y deserializa como JSON el valor almacenado en la llave compuesta por `parts`.
     pub async fn get_json<T: DeserializeOwned>(&self, parts: &[&str]) -> AppResult<Option<T>> {
         let key = self.key(parts);
         let mut conn = self.conn();
@@ -109,6 +116,7 @@ impl RedisProvider {
         .transpose()
     }
 
+    /// Serializa `value` como JSON y lo guarda en Redis con expiración `ttl_seconds`.
     pub async fn set_json<T: Serialize>(
         &self,
         parts: &[&str],
@@ -126,6 +134,8 @@ impl RedisProvider {
         Ok(())
     }
 
+    /// Ejecuta lectura cache-aside tolerante: ante fallo de lectura o escritura en caché devuelve el
+    /// resultado fresco de `loader` registrando una advertencia.
     pub async fn remember<T, F, Fut>(
         &self,
         parts: &[&str],

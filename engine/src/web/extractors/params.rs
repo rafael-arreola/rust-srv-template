@@ -8,6 +8,10 @@ use validator::Validate;
 use super::validation_rejection;
 use crate::error::AppError;
 
+/// Parámetros estándar de paginación (`page >= 1`, `1 <= limit <= 100`).
+///
+/// Extraer junto a un segundo `ValidatedQuery<MiFiltro>` en lugar de usar `#[serde(flatten)]`,
+/// porque `serde_urlencoded` falla al deserializar campos numéricos aplanados.
 #[derive(Debug, Clone, Deserialize, Serialize, Validate)]
 pub struct PaginationQuery {
     #[validate(range(min = 1, message = "Page must be greater than or equal to 1"))]
@@ -18,14 +22,17 @@ pub struct PaginationQuery {
 }
 
 impl PaginationQuery {
+    /// Devuelve la página solicitada (`1` por defecto).
     pub fn page(&self) -> u32 {
         self.page.unwrap_or(1).max(1)
     }
 
+    /// Devuelve el límite por página acotado al rango `1..=100` (`20` por defecto).
     pub fn limit(&self) -> u32 {
         self.limit.unwrap_or(20).clamp(1, 100)
     }
 
+    /// Calcula el desplazamiento `(page - 1) * limit` con aritmética saturada.
     pub fn skip(&self) -> u64 {
         u64::from(self.page().saturating_sub(1)).saturating_mul(u64::from(self.limit()))
     }
@@ -37,6 +44,8 @@ impl Default for PaginationQuery {
     }
 }
 
+/// Extractor de query string que deserializa `T` y ejecuta `validator::Validate`, respondiendo `400`
+/// dentro del sobre uniforme ante errores.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ValidatedQuery<T>(pub T);
 
@@ -58,6 +67,8 @@ where
     }
 }
 
+/// Extractor de segmento de ruta `{id}` que devuelve `400 INVALID_INPUT` dentro del sobre uniforme
+/// si no puede parsearse a `T`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PathParam<T>(pub T);
 

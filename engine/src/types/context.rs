@@ -11,10 +11,12 @@ use crate::error::AppError;
 pub struct DelegatedCredential(String);
 
 impl DelegatedCredential {
+    /// Envuelve el token Bearer verificado redactando su contenido en `Debug`.
     pub fn new(token: impl Into<String>) -> Self {
         Self(token.into())
     }
 
+    /// Devuelve el token Bearer crudo para reenviarlo en llamadas internas delegadas.
     pub fn as_str(&self) -> &str {
         &self.0
     }

@@ -6,12 +6,14 @@ use engine::{AppError, AppResult, UtcDateTime};
 
 engine::define_id!(pub OrderId => engine::ObjectId);
 
+/// Estado de ciclo de vida persistido para una orden.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum OrderStatus {
     Created,
 }
 
+/// Línea individual de una orden con subtotal precalculado (`unit_price * quantity`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderItem {
     pub name: String,
@@ -21,6 +23,11 @@ pub struct OrderItem {
 }
 
 impl OrderItem {
+    /// Valida una línea de compra y calcula `line_total` con aritmética monetaria comprobada.
+    ///
+    /// # Errores
+    /// Retorna `AppError::invalid` (`400`) si falta `name`, `quantity == 0` o `unit_price <= 0`, o
+    /// `AppError::business_rule` (`422`) ante desbordamiento al calcular `line_total`.
     pub fn new(name: String, quantity: u32, unit_price: Money) -> AppResult<Self> {
         let name = name.trim().to_string();
         if name.is_empty() {
@@ -51,6 +58,11 @@ pub struct Order {
 }
 
 impl Order {
+    /// Crea una orden nueva validando `idempotency_key`, al menos un artículo y consistencia de moneda.
+    ///
+    /// # Errores
+    /// Retorna `AppError::invalid` (`400`) si la llave o lista están vacías, o
+    /// `AppError::business_rule` (`422`) si las monedas difieren o hay desbordamiento en la suma.
     pub fn new(
         user_id: UserId,
         idempotency_key: String,
@@ -75,6 +87,7 @@ impl Order {
         })
     }
 
+    /// Determina si dos órdenes representan el mismo intento idempotente (mismo usuario, llave y líneas).
     pub fn is_same_request(&self, other: &Order) -> bool {
         self.user_id == other.user_id
             && self.idempotency_key == other.idempotency_key

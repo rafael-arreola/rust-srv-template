@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::response::ApiResponse;
 
+/// Nivel de severidad con el que `AppError` se registra en logs estructurados al serializarse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorSeverity {
     Info,
@@ -121,30 +122,37 @@ impl AppError {
         )
     }
 
+    /// Devuelve el código semántico expuesto en `error.code`.
     pub fn code(&self) -> &'static str {
         self.0.code
     }
 
+    /// Devuelve la ubicación (`archivo:línea`) capturada en la creación del error.
     pub fn origin(&self) -> &str {
         &self.0.origin
     }
 
+    /// Devuelve el código de estado HTTP asociado al error.
     pub fn status_code(&self) -> StatusCode {
         self.0.status
     }
 
+    /// Devuelve la severidad con la que se emitirá el registro en logs.
     pub fn severity(&self) -> ErrorSeverity {
         self.0.severity
     }
 
+    /// Devuelve el mensaje público seguro para responder en `error.cause`.
     pub fn public_message(&self) -> String {
         self.0.public_message.clone()
     }
 
+    /// Devuelve los detalles estructurados opcionales expuestos en `error.details`.
     pub fn details(&self) -> Option<&serde_json::Value> {
         self.0.details.as_ref()
     }
 
+    /// Devuelve el detalle técnico interno junto con `origin`, exclusivo para logs y diagnóstico.
     pub fn internal_detail(&self) -> String {
         if let Some(ref detail) = self.0.internal_detail {
             format!("{} ({detail})", self.0.origin)
@@ -218,6 +226,7 @@ impl AppError {
         }
     }
 
+    /// Construye un error con mensaje público controlado y detalle técnico censurado para logs internos.
     #[track_caller]
     pub fn censored(
         status: impl TryInto<StatusCode>,
@@ -235,6 +244,7 @@ impl AppError {
         )
     }
 
+    /// Construye un error `404 NOT_FOUND` para un recurso ausente.
     #[track_caller]
     pub fn not_found(entity: &'static str, id: impl Into<String>) -> Self {
         Self::build(
@@ -246,6 +256,7 @@ impl AppError {
         )
     }
 
+    /// Construye un error `409 ALREADY_EXISTS` ante colisiones de unicidad o idempotencia.
     #[track_caller]
     pub fn already_exists(entity: &'static str, details: impl Into<String>) -> Self {
         Self::build(
@@ -257,6 +268,7 @@ impl AppError {
         )
     }
 
+    /// Construye un error `400 INVALID_INPUT` asociado a un campo específico.
     #[track_caller]
     pub fn invalid(field: &'static str, reason: impl Into<String>) -> Self {
         Self::build(
@@ -268,6 +280,7 @@ impl AppError {
         )
     }
 
+    /// Construye un error `400 INVALID_INPUT` con mensaje directo al cliente.
     #[track_caller]
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::build(
@@ -279,6 +292,7 @@ impl AppError {
         )
     }
 
+    /// Construye un error `401 UNAUTHORIZED`; usa un mensaje genérico si `message` está vacío.
     #[track_caller]
     pub fn unauthorized(message: impl Into<String>) -> Self {
         let msg = message.into();
@@ -290,6 +304,7 @@ impl AppError {
         Self::build(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", public, None, Location::caller())
     }
 
+    /// Construye un error `403 FORBIDDEN`; usa un mensaje genérico si `message` está vacío.
     #[track_caller]
     pub fn forbidden(message: impl Into<String>) -> Self {
         let msg = message.into();
@@ -301,6 +316,7 @@ impl AppError {
         Self::build(StatusCode::FORBIDDEN, "FORBIDDEN", public, None, Location::caller())
     }
 
+    /// Construye un error `422 BUSINESS_RULE_VIOLATION` para invariantes de dominio.
     #[track_caller]
     pub fn business_rule(message: impl Into<String>) -> Self {
         Self::build(
@@ -312,6 +328,7 @@ impl AppError {
         )
     }
 
+    /// Construye un error `500 INTERNAL_ERROR` censurando `message` hacia el cliente.
     #[track_caller]
     pub fn internal(message: impl Into<String>) -> Self {
         Self::build(
@@ -323,11 +340,13 @@ impl AppError {
         )
     }
 
+    /// Construye un error `500 INTERNAL_ERROR` para fallos de base de datos censurando el detalle técnico.
     #[track_caller]
     pub fn database(message: impl Into<String>) -> Self {
         Self::internal(message)
     }
 
+    /// Construye un error `502 EXTERNAL_SERVICE_UNAVAILABLE` censurando el detalle técnico de `service`.
     #[track_caller]
     pub fn external_service(service: impl Into<String>, message: impl Into<String>) -> Self {
         let service = service.into();
@@ -341,6 +360,7 @@ impl AppError {
         )
     }
 
+    /// Construye un error `504 TIMEOUT` censurando la operación interna que excedió el límite.
     #[track_caller]
     pub fn timeout(operation: impl Into<String>) -> Self {
         Self::build(

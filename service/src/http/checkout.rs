@@ -57,9 +57,6 @@ impl From<Order> for CheckoutResource {
 // ── CONTROLADOR HTTP (Solo invoca CheckoutService inyectado vía State) ────
 
 /// Registra las rutas HTTP del flujo de checkout.
-///
-/// # Retorno
-/// Devuelve un `Router<AppContext>` con el endpoint de ejecución de checkout.
 pub fn routes() -> Router<AppContext> {
     Router::new().route("/", post(execute_checkout))
 }

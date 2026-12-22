@@ -40,10 +40,7 @@ struct UpdateUserRequest {
 
 // ── CONTROLADOR HTTP (Solo invoca UserService inyectado vía State) ────────
 
-/// Registra las rutas HTTP del dominio de usuarios.
-///
-/// # Retorno
-/// Devuelve un `Router<AppContext>` con endpoints CRUD y listado paginado.
+/// Registra las rutas HTTP CRUD y el listado paginado de usuarios.
 pub fn routes() -> Router<AppContext> {
     Router::new()
         .route("/", post(create_user).get(list_users))

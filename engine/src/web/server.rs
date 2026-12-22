@@ -21,6 +21,7 @@ use crate::error::{AppError, AppResult};
 
 const DEFAULT_MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 
+/// Fallback `404 ROUTE_NOT_FOUND` dentro del sobre JSON uniforme.
 pub async fn not_found(method: Method, uri: Uri) -> AppError {
     AppError::censored(
         StatusCode::NOT_FOUND,
@@ -30,6 +31,7 @@ pub async fn not_found(method: Method, uri: Uri) -> AppError {
     )
 }
 
+/// Fallback `405 METHOD_NOT_ALLOWED` dentro del sobre JSON uniforme.
 pub async fn method_not_allowed(method: Method, uri: Uri) -> AppError {
     AppError::censored(
         StatusCode::METHOD_NOT_ALLOWED,
@@ -39,6 +41,8 @@ pub async fn method_not_allowed(method: Method, uri: Uri) -> AppError {
     )
 }
 
+/// Configura y levanta el servidor HTTP Axum con `/healthz`, drenado ordenado, CORS, compresión,
+/// límite de cuerpo y timeout global.
 #[derive(Clone)]
 pub struct ServerLauncher {
     router: Router,
@@ -53,6 +57,8 @@ pub struct ServerLauncher {
 }
 
 impl ServerLauncher {
+    /// Crea un launcher con defaults operativos (`port = 3000`, `cors_origins = "*"`, `drain = 8s`,
+    /// `request_timeout = 30s`, `body_limit = 2 MiB`, fallbacks y `/healthz` activos).
     pub fn new(router: Router) -> Self {
         Self {
             router,
@@ -67,36 +73,43 @@ impl ServerLauncher {
         }
     }
 
+    /// Cambia el puerto TCP de escucha.
     pub fn with_port(mut self, port: u16) -> Self {
         self.http_port = port;
         self
     }
 
+    /// Configura `*` (permisivo) o una lista separada por comas de orígenes `scheme://host[:port]` sin ruta.
     pub fn with_cors_origins(mut self, cors_origins: impl Into<String>) -> Self {
         self.cors_origins = cors_origins.into();
         self
     }
 
+    /// Ajusta el tiempo máximo de drenado en segundos tras recibir `SIGINT`/`SIGTERM`.
     pub fn with_drain_timeout(mut self, secs: u64) -> Self {
         self.drain_timeout = Duration::from_secs(secs);
         self
     }
 
+    /// Ajusta el timeout global por petición HTTP en segundos.
     pub fn with_request_timeout(mut self, secs: u64) -> Self {
         self.request_timeout = Duration::from_secs(secs);
         self
     }
 
+    /// Ajusta el tamaño máximo del cuerpo HTTP en bytes (aplicado tras descompresión).
     pub fn with_body_limit(mut self, max_bytes: usize) -> Self {
         self.body_limit_bytes = max_bytes;
         self
     }
 
+    /// Habilita o deshabilita los fallbacks estándar `404`/`405` envueltos en `ApiResponse`.
     pub fn with_default_fallbacks(mut self, enabled: bool) -> Self {
         self.default_fallbacks_enabled = enabled;
         self
     }
 
+    /// Habilita o deshabilita el endpoint integrado `GET /healthz` (`200` en servicio, `503` al drenar).
     pub fn with_health_check(mut self, enabled: bool) -> Self {
         self.health_check_enabled = enabled;
         self
@@ -152,6 +165,7 @@ impl ServerLauncher {
             .layer(cors))
     }
 
+    /// Enlaza el socket TCP y atiende peticiones hasta completar el drenado por señal de apagado.
     pub async fn run(self) -> AppResult<()> {
         let http_port = self.http_port;
         let drain_timeout = self.drain_timeout;

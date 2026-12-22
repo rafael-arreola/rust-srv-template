@@ -20,6 +20,8 @@ use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use crate::error::AppError;
 
+/// Abre el span `http.request`, propaga contexto remoto (W3C `traceparent` o GCP
+/// `x-cloud-trace-context`) y emite access log con `http.status_code` y `latency_ms` salvo en `/healthz`.
 pub async fn trace_context(req: Request<Body>, next: Next) -> axum::http::Response<Body> {
     let method = req.method().clone();
     let path = req.uri().path().to_string();
@@ -54,6 +56,7 @@ pub async fn trace_context(req: Request<Body>, next: Next) -> axum::http::Respon
     response
 }
 
+/// Corta la petición con `504 TIMEOUT` cuando supera el presupuesto `budget`.
 pub async fn request_timeout(
     State(budget): State<Duration>,
     req: Request<Body>,
@@ -96,6 +99,7 @@ where
 
 /// Extensión fluida para exigir e inyectar una cabecera tipada en `Extension<T>` sobre un router o ruta.
 pub trait HeaderContextExt: Sized {
+    /// Exige la cabecera `header_name`, la convierte con `TryFrom<&str>` e inyecta `T` en `Extension<T>`.
     fn require_header<T>(self, header_name: &'static str) -> Self
     where
         T: Clone + Send + Sync + 'static + for<'a> TryFrom<&'a str, Error = AppError>;

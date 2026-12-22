@@ -10,12 +10,6 @@ pub struct OrderService {
 
 impl OrderService {
     /// Inicializa el servicio de órdenes.
-    ///
-    /// # Parámetros
-    /// - `store`: almacén `OrderStore` inyectado.
-    ///
-    /// # Retorno
-    /// Devuelve una instancia de `OrderService`.
     pub fn new(store: OrderStore) -> Self {
         Self { store }
     }

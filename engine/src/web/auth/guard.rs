@@ -16,8 +16,10 @@ use crate::error::{AppError, AppResult};
 /// Regla de autorización definida por el servicio sobre su propia identidad tipada y los metadatos
 /// de la petición HTTP.
 pub trait AuthGuard: Clone + Send + Sync + 'static {
+    /// Identidad autenticada que debe haber sido insertada previamente por el middleware de auth.
     type Identity: Clone + Send + Sync + 'static;
 
+    /// Autoriza la petición devolviendo `Ok(())` o la rechaza con `AppError` (habitualmente `403`).
     fn check(&self, identity: &Self::Identity, parts: &RequestParts) -> AppResult<()>;
 }
 

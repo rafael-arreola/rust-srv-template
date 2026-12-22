@@ -8,6 +8,7 @@ use reqwest_tracing::{DefaultSpanBackend, TracingMiddleware};
 
 use crate::error::{AppError, AppResult};
 
+/// `User-Agent` de respaldo cuando no se especifica uno propio al construir `HttpClient`.
 pub const APP_USER_AGENT: &str = env!("CARGO_PKG_NAME");
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -69,22 +70,29 @@ fn build_client(
         .build())
 }
 
+/// Cliente HTTP saliente con tracing OpenTelemetry, sanitización de URL en errores (`without_url`)
+/// y defaults conservadores (`10s` de timeout y conexión, `30s` de pool idle y keepalive TCP).
 #[derive(Clone)]
 pub struct HttpClient(ClientWithMiddleware);
 
 impl HttpClient {
+    /// Construye un cliente usando `APP_USER_AGENT` y los timeouts por defecto (`10s`).
     pub fn try_new() -> AppResult<Self> {
         Ok(Self(build_client(APP_USER_AGENT, DEFAULT_TIMEOUT, true)?))
     }
 
+    /// Construye un cliente fijando `User-Agent` y los timeouts por defecto (`10s`).
     pub fn with_user_agent(user_agent: &str) -> AppResult<Self> {
         Ok(Self(build_client(user_agent, DEFAULT_TIMEOUT, true)?))
     }
 
+    /// Construye un cliente con `User-Agent` y timeout explícitos siguiendo redirecciones.
     pub fn with_timeout(user_agent: &str, timeout: Duration) -> AppResult<Self> {
         Ok(Self(build_client(user_agent, timeout, true)?))
     }
 
+    /// Construye un cliente con `User-Agent` y timeout explícitos sin seguir redirecciones
+    /// (recomendado para mitigar SSRF cuando el destino proviene de entrada dinámica).
     pub fn with_timeout_no_redirect(user_agent: &str, timeout: Duration) -> AppResult<Self> {
         Ok(Self(build_client(user_agent, timeout, false)?))
     }

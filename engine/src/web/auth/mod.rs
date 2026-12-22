@@ -27,6 +27,7 @@ const X_FORWARDED_AUTHORIZATION: &str = "x-forwarded-authorization";
 pub struct Auth<I>(pub I);
 
 impl<I> Auth<I> {
+    /// Extrae la identidad autenticada del servicio.
     pub fn into_inner(self) -> I {
         self.0
     }
@@ -58,9 +59,12 @@ pub struct TaskAuth;
 
 /// Contrato implementado por el servicio para autenticar un token y construir su propia identidad.
 pub trait AuthProvider: Send + Sync + 'static {
+    /// Tipo de identidad de dominio que se inyectará en `Auth<Self::Identity>`.
     type Identity: Clone + Send + Sync + 'static;
 
+    /// Nombre corto del proveedor registrado en los spans de tracing.
     fn name(&self) -> &'static str;
+    /// Valida `token` y devuelve la identidad autenticada o un `AppError` (`401`/`403`/`5xx`).
     fn authenticate(&self, token: &str) -> impl Future<Output = AppResult<Self::Identity>> + Send;
 }
 
@@ -93,6 +97,7 @@ impl<I> Clone for TokenAuthProvider<I> {
 }
 
 impl<I: Clone + Send + Sync + 'static> TokenAuthProvider<I> {
+    /// Crea un proveedor delegando la validación del token al cierre asíncrono `evaluator`.
     pub fn new<F, Fut>(provider_name: &'static str, evaluator: F) -> Self
     where
         F: Fn(String) -> Fut + Send + Sync + 'static,
@@ -196,6 +201,7 @@ fn strip_auth_headers(headers: &mut HeaderMap) {
     headers.remove(X_FORWARDED_AUTHORIZATION);
 }
 
+/// Middleware que autentica `Bearer <token>`, elimina cabeceras de auth e inyecta `Auth<P::Identity>`.
 #[tracing::instrument(skip_all, fields(provider = provider.name()))]
 pub async fn bearer_auth_middleware<P: AuthProvider>(
     State(provider): State<Arc<P>>,
@@ -209,6 +215,8 @@ pub async fn bearer_auth_middleware<P: AuthProvider>(
     Ok(next.run(req).await)
 }
 
+/// Middleware igual a [`bearer_auth_middleware`] que además conserva el token verificado en
+/// `DelegatedCredential` para llamadas salientes delegadas.
 #[tracing::instrument(skip_all, fields(provider = provider.name()))]
 pub async fn relay_auth_middleware<P: AuthProvider>(
     State(provider): State<Arc<P>>,
@@ -223,6 +231,7 @@ pub async fn relay_auth_middleware<P: AuthProvider>(
     Ok(next.run(req).await)
 }
 
+/// Middleware que lee y valida un token desde la cabecera `header_name`, la retira e inyecta `Auth<P::Identity>`.
 #[tracing::instrument(skip_all, fields(provider = provider.name(), header = header_name))]
 pub async fn header_auth_middleware<P: AuthProvider>(
     State((header_name, provider)): State<(&'static str, Arc<P>)>,
@@ -238,9 +247,13 @@ pub async fn header_auth_middleware<P: AuthProvider>(
 
 /// Extensión fluida para proteger reinos de rutas (`ui`, `xb`, `worker`, `b2b`) en `routes.rs`.
 pub trait RouterAuthExt: Sized {
+    /// Exige autenticación `Bearer` con `provider` sin conservar la credencial cruda.
     fn with_bearer_auth<P: AuthProvider>(self, provider: P) -> Self;
+    /// Exige autenticación `Bearer` con `provider` e inyecta `DelegatedCredential` para relay.
     fn with_relay_auth<P: AuthProvider>(self, provider: P) -> Self;
+    /// Exige autenticación usando la cabecera personalizada `header_name`.
     fn with_header_auth<P: AuthProvider>(self, header_name: &'static str, provider: P) -> Self;
+    /// Exige un token Bearer estático compartido comparado en tiempo constante (ej. colas o workers).
     fn with_task_auth(self, secret: impl Into<String>) -> Self;
 }
 

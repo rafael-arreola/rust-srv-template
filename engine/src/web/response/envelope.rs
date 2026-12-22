@@ -49,6 +49,7 @@ impl<T> ApiResponse<T> {
         None
     }
 
+    /// Construye una respuesta exitosa con estado HTTP explícito e inyecta `trace_id` del span activo.
     pub fn with_status(status: StatusCode, data: T) -> Self {
         Self {
             trace_id: Self::current_trace_id(),
@@ -60,11 +61,13 @@ impl<T> ApiResponse<T> {
         }
     }
 
+    /// Construye una respuesta `200 OK` con carga `data`.
     #[inline]
     pub fn ok(data: T) -> Self {
         Self::with_status(StatusCode::OK, data)
     }
 
+    /// Construye una respuesta `201 CREATED` con carga `data`.
     #[inline]
     pub fn created(data: T) -> Self {
         Self::with_status(StatusCode::CREATED, data)
@@ -72,6 +75,7 @@ impl<T> ApiResponse<T> {
 }
 
 impl ApiResponse<()> {
+    /// Construye una respuesta sin campo `data` (ej. `202 ACCEPTED` solo con `trace_id`).
     pub fn empty(status: StatusCode) -> Self {
         Self {
             trace_id: Self::current_trace_id(),
@@ -83,6 +87,7 @@ impl ApiResponse<()> {
         }
     }
 
+    /// Construye una respuesta de error estructurada dentro del sobre JSON uniforme.
     pub fn error(
         code: &'static str,
         cause: String,

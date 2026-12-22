@@ -15,31 +15,39 @@ const RFC3339_MILLIS_CONFIG: EncodedConfig = Iso8601Config::DEFAULT
 const RFC3339_MILLIS: Iso8601<RFC3339_MILLIS_CONFIG> = Iso8601;
 
 /// Instante UTC compatible con `time::OffsetDateTime`, HTTP ISO-8601 y (con feature `mongo`) MongoDB `ISODate`.
+///
+/// Usa `serde::is_human_readable()` para emitir RFC 3339 UTC con milisegundos en JSON (normalizando
+/// offsets recibidos a UTC) y `BSON DateTime` nativo en MongoDB (tolerando strings RFC 3339 heredados).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct UtcDateTime(OffsetDateTime);
 
 impl UtcDateTime {
+    /// Captura la hora UTC actual truncada a milisegundos para coincidir con la precisión de BSON.
     #[inline]
     pub fn now() -> Self {
         Self(OffsetDateTime::now_utc().truncate_to_millisecond())
     }
 
+    /// Normaliza cualquier `OffsetDateTime` a desplazamiento UTC.
     #[inline]
     pub const fn from_offset_datetime(dt: OffsetDateTime) -> Self {
         Self(dt.to_offset(UtcOffset::UTC))
     }
 
+    /// Construye un instante UTC desde segundos Unix; retorna `None` si sale de rango.
     #[inline]
     pub fn from_timestamp_secs(secs: i64) -> Option<Self> {
         OffsetDateTime::from_unix_timestamp(secs).ok().map(Self)
     }
 
+    /// Construye un instante UTC desde milisegundos Unix; retorna `None` ante desbordamiento o rango inválido.
     #[inline]
     pub fn from_timestamp_millis(millis: i64) -> Option<Self> {
         let nanos = i128::from(millis).checked_mul(1_000_000)?;
         OffsetDateTime::from_unix_timestamp_nanos(nanos).ok().map(Self)
     }
 
+    /// Extrae el `OffsetDateTime` interno en UTC.
     #[inline]
     pub const fn into_inner(self) -> OffsetDateTime {
         self.0

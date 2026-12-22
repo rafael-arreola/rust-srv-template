@@ -28,24 +28,33 @@ pub struct MongoDb {
 }
 
 impl MongoDb {
+    /// Conecta a MongoDB aplicando timeouts de `10s`, `app_name`, `WriteConcern::Majority` y
+    /// valida la conexión con un comando `ping`.
+    ///
+    /// # Errores
+    /// Retorna `AppError::timeout` (`504`) si vence el descubrimiento de URI o `AppError::database` (`500`).
     pub async fn connect(url: &str, database: &str, app_name: &str) -> AppResult<Self> {
         connect(app_name, url, database).await
     }
 
+    /// Construye el handle a partir de un `Client` y `Database` ya inicializados.
     pub fn from_parts(client: Client, db: Database) -> Self {
         Self { client, db }
     }
 
+    /// Expone el `Client` subyacente del driver oficial.
     #[inline]
     pub fn client(&self) -> &Client {
         &self.client
     }
 
+    /// Expone el `Database` subyacente del driver oficial.
     #[inline]
     pub fn database(&self) -> &Database {
         &self.db
     }
 
+    /// Devuelve un `Collection<T>` nativo con preferencia de lectura en primario (`Primary`).
     pub fn collection<T: Send + Sync>(&self, name: &str) -> Collection<T> {
         let options = CollectionOptions::builder()
             .selection_criteria(SelectionCriteria::ReadPreference(ReadPreference::Primary))
@@ -53,6 +62,7 @@ impl MongoDb {
         self.db.collection_with_options(name, options)
     }
 
+    /// Devuelve un `Collection<T>` nativo con preferencia de lectura en secundarios (`SecondaryPreferred`).
     pub fn secondary_collection<T: Send + Sync>(&self, name: &str) -> Collection<T> {
         let options = CollectionOptions::builder()
             .selection_criteria(SelectionCriteria::ReadPreference(
@@ -62,6 +72,7 @@ impl MongoDb {
         self.db.collection_with_options(name, options)
     }
 
+    /// Abre una sesión del driver para ejecutar transacciones multi-documento.
     pub async fn start_session(&self) -> AppResult<ClientSession> {
         Ok(self.client.start_session().await?)
     }
@@ -131,6 +142,8 @@ impl From<MongoError> for AppError {
     }
 }
 
+/// Indica si un error del driver corresponde a una violación de índice único (`E11000`) en
+/// escrituras individuales, comandos, `insert_many` o `bulk_write`.
 pub fn is_duplicate_key(err: &MongoError) -> bool {
     match &*err.kind {
         MongoErrorKind::Write(WriteFailure::WriteError(write_error)) => {

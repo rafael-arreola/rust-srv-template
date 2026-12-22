@@ -26,6 +26,7 @@ impl FileResponse {
     pub const ZPL: &'static str = "x-application/zpl";
     pub const OCTET_STREAM: &'static str = "application/octet-stream";
 
+    /// Construye una respuesta descargable (`Content-Disposition: attachment`) sanitizando `filename`.
     pub fn attachment(
         filename: impl AsRef<str>,
         content_type: &'static str,
@@ -39,6 +40,7 @@ impl FileResponse {
         }
     }
 
+    /// Construye una respuesta renderizable en navegador (`Content-Disposition: inline`) sanitizando `filename`.
     pub fn inline(
         filename: impl AsRef<str>,
         content_type: &'static str,

@@ -15,14 +15,6 @@ pub struct CheckoutService {
 
 impl CheckoutService {
     /// Inicializa el servicio orquestador de checkout.
-    ///
-    /// # Parámetros
-    /// - `users`: servicio `UserService` para validar al comprador.
-    /// - `orders`: servicio `OrderService` para persistir la orden.
-    /// - `carrier`: cliente opcional `CarrierClient` para integraciones de envío.
-    ///
-    /// # Retorno
-    /// Devuelve una instancia de `CheckoutService`.
     pub fn new(users: UserService, orders: OrderService, carrier: Option<CarrierClient>) -> Self {
         Self { users, orders, carrier }
     }
