@@ -2660,6 +2660,7 @@ name = "service"
 version = "0.1.0"
 dependencies = [
  "engine",
+ "futures",
  "serde",
  "serde_json",
  "tokio",

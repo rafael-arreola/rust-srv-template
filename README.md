@@ -18,7 +18,7 @@ rust-srv-template/
 │   └── cloudbuild.yaml         # Pipeline CI/CD para Google Cloud Run
 ├── engine/                     # Motor técnico reutilizable (runtime, types, stores, web)
 │   └── src/
-│       ├── runtime/            # Parsers engine::env, concurrencia inline acotada, Registry interno y telemetría OTEL/GCP
+│       ├── runtime/            # Parsers engine::env, Registry interno y telemetría OTEL/GCP
 │       ├── types/              # Cast<String, Db>, UtcDateTime, DelegatedCredential, AppError inmutable
 │       ├── stores/             # Mongo/MongoCollection<E>, Redis opt-in, Http (pool/keepalive/no_redirect/without_url) y QueryResult
 │       └── web/                # ServerLauncher (/healthz + drain), layers, extractors, ApiResponse, FileResponse, auth/guards, provide!
@@ -45,7 +45,8 @@ Cliente HTTP ─▶ http/ (ValidatedBody / ApiResponse) ─▶ services/ (*Servi
 
 - **Modelo único (`Cast<String, Db>` y `UtcDateTime`)**: cada entidad se define una sola vez en `service/src/models/`. `Cast<String, Db>` se usa únicamente cuando el tipo JSON/aplicación difiere del tipo almacenado en BD (`ObjectId`, `FlexibleId`, `Uuid`, `i64`/`i32`/`u64`).
 - **Almacenes tipados (`service/src/stores/`)**: cada `*Store` (o `*Repository`) obtiene un `MongoCollection<E>` con lectura en primario mediante `Mongo::collection("users")?` dentro de `new()` (con `.secondary()` para lecturas tolerantes a consistencia eventual, `.raw()` como escape hatch para sesiones/operaciones avanzadas, `drop_index_if_exists`/`drop_mismatched_index` y paginación paralela integrada `.paginate(...)`). Encapsula `encode_entity`/`decode_entity` sin exponer `Document`, `Bson` ni `Collection` en su API pública. En pruebas paralelas, `Mongo::scope(db.clone(), async { ... })` aísla la instancia por tarea.
-- **Concurrencia acotada inline**: `engine::try_run_concurrent` y `engine::run_concurrent` ejecutan trabajo concurrente acotado dentro de la misma tarea (sin `tokio::spawn`), preservando el orden de entrada.
+- **Concurrencia acotada inline**: usa `tokio::try_join!` para llamadas fijas y `futures::stream::iter(...).map(...).buffered(n)` o `.try_buffered(n)` para concurrencia acotada dentro de la misma tarea (sin `tokio::spawn`), preservando el orden de entrada.
+- **Dependencias en `service/` (`audit.sh` `D1`)**: los crates core del ecosistema (`tokio`, `futures`, `serde`, `serde_json`, `time`, `bytes`, `tracing`, `validator`, `uuid`) se consumen directo vía `.workspace = true`, mientras que los crates de infraestructura gobernados por `engine` (`axum`, `tower`, `tower-http`, `mongodb`, `bson`, `reqwest`, `redis`, `jsonwebtoken`, `opentelemetry`, `tracing-subscriber`, `dotenvy`) solo se exponen a través de `engine`.
 - **Inyección de dependencias (`bootstrap.rs` -> `services/` -> `http/`)**: `bootstrap.rs` ensambla los `*Service` y los expone con `engine::provide!`; los handlers en `http/` reciben `State<*Service>` y extraen `Auth<I>`, `DelegatedCredential` o `Extension<T>` solo cuando el caso de uso los necesita.
 - **Salud y sobre HTTP JSON uniforme (`engine::web`)**:
   - Sonda integrada `GET /healthz` (`200 OK` en servicio, `503 SERVICE_UNAVAILABLE` durante drenado; configurable con `.with_health_check(false)`).

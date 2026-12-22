@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 # `auth` y `mongo` vienen activos por defecto; activa `redis`, `uuid` o `multipart` solo si los usas
 engine = { version = "0.1.0", path = "../engine" }
+futures.workspace = true
 serde.workspace = true
 tokio.workspace = true
 tracing.workspace = true

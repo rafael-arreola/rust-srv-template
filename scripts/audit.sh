@@ -56,6 +56,12 @@ R3_OUT="${R3_OUTSIDE_MODELS}"$'\n'"${R3_IN_MODELS}"
 R3_OUT="$(printf '%s' "$R3_OUT" | sed '/^$/d')"
 check_forbidden "R3" "sin #[allow]/#[expect] salvo too_many_arguments en models/" "$R3_OUT"
 
+D1_OUT=""
+if [[ -f "service/Cargo.toml" ]]; then
+  D1_OUT="$(grep -nE '^[[:space:]]*(axum|tower|tower-http|mongodb|bson|reqwest|reqwest-middleware|reqwest-tracing|redis|jsonwebtoken|opentelemetry|opentelemetry_sdk|opentelemetry-gcloud-trace|tracing-opentelemetry|tracing-subscriber|dotenvy)([[:space:]]*=|\.workspace[[:space:]]*=)' service/Cargo.toml | grep -vE '^[0-9]+:[[:space:]]*#' || true)"
+fi
+check_forbidden "D1" "service/Cargo.toml no declara crates gobernados por engine" "$D1_OUT"
+
 if [[ "$FAILURES" -gt 0 ]]; then
   printf '\nAuditoría fallida: %d regla(s) violada(s).\n' "$FAILURES"
   exit 1

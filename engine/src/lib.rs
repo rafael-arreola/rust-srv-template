@@ -18,7 +18,7 @@ pub use web::{extractors, response};
 
 // Re-exports directos de uso cotidiano en `use engine::{...}`.
 pub use axum::http::StatusCode;
-pub use runtime::{ConfigError, Telemetry, TracerGuard, run_concurrent, try_run_concurrent};
+pub use runtime::{ConfigError, Telemetry, TracerGuard};
 pub use stores::{Http, HttpClient, QueryResult};
 #[cfg(feature = "mongo")]
 pub use stores::{Mongo, MongoCollection, MongoDb};
