@@ -126,7 +126,7 @@ mod tests {
 
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Validate)]
     struct DirectEntity {
-        id: Cast<String, i64>,
+        id: Cast<i64>,
         #[validate(length(min = 2, message = "name too short"))]
         name: String,
         #[serde(default)]

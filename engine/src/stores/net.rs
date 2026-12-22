@@ -7,7 +7,6 @@ use reqwest_middleware::{ClientBuilder, ClientWithMiddleware, Middleware, Next};
 use reqwest_tracing::{DefaultSpanBackend, TracingMiddleware};
 
 use crate::error::{AppError, AppResult};
-use crate::runtime::registry::Registry;
 
 pub const APP_USER_AGENT: &str = env!("CARGO_PKG_NAME");
 
@@ -15,8 +14,6 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_TCP_KEEPALIVE: Duration = Duration::from_secs(30);
-
-static HTTP_REGISTRY: Registry<HttpClient> = Registry::new("Http");
 
 struct SanitizeUrlMiddleware;
 
@@ -101,52 +98,14 @@ impl Deref for HttpClient {
     }
 }
 
-/// Facade global de clientes HTTP salientes (`Http::init("mi-srv")?`, `Http::get()?`).
-pub struct Http;
-
-impl Http {
-    pub const DEFAULT: &'static str = "default";
-
-    pub fn init(user_agent: &str) -> AppResult<HttpClient> {
-        Self::init_named_with_timeout(Self::DEFAULT, user_agent, DEFAULT_TIMEOUT)
-    }
-
-    pub fn init_named_with_timeout(
-        instance: &str,
-        user_agent: &str,
-        timeout: Duration,
-    ) -> AppResult<HttpClient> {
-        let client = HttpClient::with_timeout(user_agent, timeout)?;
-        HTTP_REGISTRY.register(instance, client.clone());
-        Ok(client)
-    }
-
-    pub fn init_named_no_redirect(
-        instance: &str,
-        user_agent: &str,
-        timeout: Duration,
-    ) -> AppResult<HttpClient> {
-        let client = HttpClient::with_timeout_no_redirect(user_agent, timeout)?;
-        HTTP_REGISTRY.register(instance, client.clone());
-        Ok(client)
-    }
-
-    #[track_caller]
-    pub fn get() -> AppResult<HttpClient> {
-        Self::get_named(Self::DEFAULT)
-    }
-
-    #[track_caller]
-    pub fn get_named(instance: &str) -> AppResult<HttpClient> {
-        HTTP_REGISTRY.get(instance)
-    }
-
-    pub fn try_get() -> Option<HttpClient> {
-        HTTP_REGISTRY.try_get(Self::DEFAULT)
-    }
-
-    pub async fn scope<F: Future>(client: HttpClient, fut: F) -> F::Output {
-        HTTP_REGISTRY.scope(Self::DEFAULT, client, fut).await
+/// Clasifica errores de transporte o middleware en `504 TIMEOUT` o `502 EXTERNAL_SERVICE_UNAVAILABLE`.
+#[track_caller]
+pub fn map_client_error(service: impl Into<String>, err: reqwest_middleware::Error) -> AppError {
+    let service = service.into();
+    if matches!(&err, reqwest_middleware::Error::Reqwest(inner) if inner.is_timeout()) {
+        AppError::timeout(format!("{service}: {err}"))
+    } else {
+        AppError::external_service(service, err.to_string())
     }
 }
 
@@ -154,16 +113,11 @@ impl Http {
 mod tests {
     use std::time::Duration;
 
-    use super::{Http, HttpClient};
+    use super::HttpClient;
 
     #[test]
-    fn builds_and_registers_no_redirect_http_client() {
+    fn builds_no_redirect_http_client() {
         let client = HttpClient::with_timeout_no_redirect("test-agent", Duration::from_secs(5));
         assert!(client.is_ok());
-
-        let registered =
-            Http::init_named_no_redirect("test-no-redirect", "test-agent", Duration::from_secs(5));
-        assert!(registered.is_ok());
-        assert!(Http::get_named("test-no-redirect").is_ok());
     }
 }

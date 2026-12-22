@@ -1,5 +1,4 @@
 use std::{
-    cell::Cell,
     fmt,
     hash::{Hash, Hasher},
     marker::PhantomData,
@@ -17,71 +16,39 @@ pub use uuid::Uuid;
 
 use crate::error::AppError;
 
-thread_local! {
-    static DB_MODE: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Activa el modo de serialización/deserialización nativa de base de datos durante `f`.
-///
-/// Fuera de este alcance, `Cast<T, Db>` serializa/deserializa usando `T` (vista cliente/JSON);
-/// dentro de este alcance, usa `Db` (representación de almacenamiento).
-pub fn with_db_mode<F, R>(f: F) -> R
-where
-    F: FnOnce() -> R,
-{
-    DB_MODE.with(|mode| {
-        struct Guard(bool);
-        impl Drop for Guard {
-            fn drop(&mut self) {
-                DB_MODE.with(|m| m.set(self.0));
-            }
-        }
-        let _guard = Guard(mode.replace(true));
-        f()
-    })
-}
-
-#[inline]
-pub fn is_db_mode() -> bool {
-    DB_MODE.with(Cell::get)
-}
-
-/// Contrato de puente entre el tipo visto en Rust/JSON (`T`) y su representación en BD (`Db`).
-pub trait DbRepr<T>: Sized {
+/// Contrato de puente entre la vista Rust/JSON (`String`) y su representación nativa en BD (`Db`).
+pub trait DbRepr: Sized {
     #[inline]
-    fn validate(app: &T) -> Result<(), String> {
+    fn validate(app: &str) -> Result<(), String> {
         Self::to_db(app).map(|_| ())
     }
-    fn to_db(app: &T) -> Result<Self, String>;
-    fn from_db(db: Self) -> Result<T, String>;
+    fn to_db(app: &str) -> Result<Self, String>;
+    fn from_db(db: Self) -> Result<String, String>;
 }
 
-/// Puentes `Cast<String, i64|i32|u64>`: String numérico en JSON <-> entero nativo en BD.
-macro_rules! int_db_repr {
-    ($($ty:ty => $label:literal),* $(,)?) => {$(
-        impl DbRepr<String> for $ty {
-            #[inline]
-            fn to_db(app: &String) -> Result<Self, String> {
-                app.trim()
-                    .parse::<$ty>()
-                    .map_err(|_| concat!("expected a valid ", $label, " string").to_string())
-            }
-
-            #[inline]
-            fn from_db(db: Self) -> Result<String, String> {
-                Ok(db.to_string())
-            }
-        }
-    )*};
+/// Tipos de identificador capaces de generarse automáticamente desde `Cast::generate()` / `MiId::generate()`.
+pub trait GenerateId: DbRepr {
+    fn generate() -> String;
 }
-int_db_repr!(i64 => "64-bit integer", i32 => "32-bit integer", u64 => "unsigned 64-bit integer");
 
-/// Puente `Cast<String, Uuid>` (requiere feature `uuid`):
-/// String canónico con guiones en Rust/JSON <-> `UUID` / `UNIQUEIDENTIFIER` nativo en SQL Server o Postgres.
-#[cfg(feature = "uuid")]
-impl DbRepr<String> for Uuid {
+/// Puente `Cast<i64>`: string numérico en JSON (seguro para JS > `2^53`) <-> `i64` nativo en BD.
+impl DbRepr for i64 {
     #[inline]
-    fn to_db(app: &String) -> Result<Self, String> {
+    fn to_db(app: &str) -> Result<Self, String> {
+        app.trim().parse::<i64>().map_err(|_| "expected a valid 64-bit integer string".to_string())
+    }
+
+    #[inline]
+    fn from_db(db: Self) -> Result<String, String> {
+        Ok(db.to_string())
+    }
+}
+
+/// Puente `Cast<Uuid>` (requiere feature `uuid`): string con guiones en JSON <-> `UUID` nativo en BD.
+#[cfg(feature = "uuid")]
+impl DbRepr for Uuid {
+    #[inline]
+    fn to_db(app: &str) -> Result<Self, String> {
         Uuid::parse_str(app.trim()).map_err(|_| "expected a valid UUID string".to_string())
     }
 
@@ -91,10 +58,15 @@ impl DbRepr<String> for Uuid {
     }
 }
 
+#[cfg(feature = "uuid")]
+impl GenerateId for Uuid {
+    #[inline]
+    fn generate() -> String {
+        Uuid::now_v7().hyphenated().to_string()
+    }
+}
+
 /// Identificador flexible para colecciones MongoDB heredadas que mezclan `_id: ObjectId` y `_id: String`.
-///
-/// Úsalo como `Cast<String, FlexibleId>`: hacia HTTP siempre es `String`; hacia MongoDB convierte a
-/// `ObjectId` si tiene 24 caracteres hexadecimales válidos o preserva `String` en caso contrario.
 #[cfg(feature = "mongo")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FlexibleId {
@@ -130,9 +102,9 @@ impl<'de> Deserialize<'de> for FlexibleId {
 }
 
 #[cfg(feature = "mongo")]
-impl DbRepr<String> for FlexibleId {
+impl DbRepr for FlexibleId {
     #[inline]
-    fn validate(app: &String) -> Result<(), String> {
+    fn validate(app: &str) -> Result<(), String> {
         if app.trim().is_empty() {
             return Err("identifier cannot be empty".to_string());
         }
@@ -140,7 +112,7 @@ impl DbRepr<String> for FlexibleId {
     }
 
     #[inline]
-    fn to_db(app: &String) -> Result<Self, String> {
+    fn to_db(app: &str) -> Result<Self, String> {
         let trimmed = app.trim();
         if trimmed.is_empty() {
             return Err("identifier cannot be empty".to_string());
@@ -160,12 +132,11 @@ impl DbRepr<String> for FlexibleId {
     }
 }
 
-/// Puente `Cast<String, ObjectId>` (requiere feature `mongo`):
-/// String hex de 24 caracteres en Rust/JSON <-> `BSON ObjectId` nativo en MongoDB.
+/// Puente `Cast<ObjectId>` (requiere feature `mongo`): string hex de 24 caracteres <-> `BSON ObjectId`.
 #[cfg(feature = "mongo")]
-impl DbRepr<String> for ObjectId {
+impl DbRepr for ObjectId {
     #[inline]
-    fn to_db(app: &String) -> Result<Self, String> {
+    fn to_db(app: &str) -> Result<Self, String> {
         ObjectId::parse_str(app.trim())
             .map_err(|_| "expected a valid 24-character hex identifier".to_string())
     }
@@ -176,41 +147,47 @@ impl DbRepr<String> for ObjectId {
     }
 }
 
-/// Traductor declarativo de tipo: `Cast<T, Db>`.
-///
-/// - En memoria y hacia clientes HTTP opera como `T`.
-/// - Hacia la base de datos valida y traduce hacia/desde `Db` (`ObjectId`, `FlexibleId`, `Uuid`, `i64`...).
-pub struct Cast<T, Db> {
-    value: T,
+#[cfg(feature = "mongo")]
+impl GenerateId for ObjectId {
+    #[inline]
+    fn generate() -> String {
+        ObjectId::new().to_hex()
+    }
+}
+
+/// Traductor declarativo de formato: en memoria/JSON opera como `String` y hacia la BD traduce `Db`.
+pub struct Cast<Db> {
+    value: String,
     _db: PhantomData<fn() -> Db>,
 }
 
-#[cfg(feature = "mongo")]
-impl Cast<String, ObjectId> {
+impl<Db: GenerateId> Cast<Db> {
     #[inline]
     pub fn generate() -> Self {
-        Self { value: ObjectId::new().to_hex(), _db: PhantomData }
+        Self { value: Db::generate(), _db: PhantomData }
     }
+}
 
+impl<Db: GenerateId> Default for Cast<Db> {
+    fn default() -> Self {
+        Self::generate()
+    }
+}
+
+#[cfg(feature = "mongo")]
+impl Cast<ObjectId> {
     #[inline]
     pub fn from_oid(oid: ObjectId) -> Self {
         Self { value: oid.to_hex(), _db: PhantomData }
     }
 }
 
-#[cfg(feature = "mongo")]
-impl Default for Cast<String, ObjectId> {
-    fn default() -> Self {
-        Self::generate()
-    }
-}
-
 #[cfg(feature = "uuid")]
-impl Cast<String, Uuid> {
-    /// Genera un `UUID v7` ordenable por tiempo (óptimo para índices B-tree / clustered en SQL Server y Postgres).
+impl Cast<Uuid> {
+    /// Genera un `UUID v7` ordenable por tiempo.
     #[inline]
     pub fn new_v7() -> Self {
-        Self { value: Uuid::now_v7().hyphenated().to_string(), _db: PhantomData }
+        Self::generate()
     }
 
     /// Genera un `UUID v4` aleatorio.
@@ -225,36 +202,30 @@ impl Cast<String, Uuid> {
     }
 }
 
-#[cfg(feature = "uuid")]
-impl Default for Cast<String, Uuid> {
-    fn default() -> Self {
-        Self::new_v7()
-    }
-}
-
-impl<T, Db: DbRepr<T>> Cast<T, Db> {
-    pub fn parse(value: T) -> Result<Self, AppError> {
+impl<Db: DbRepr> Cast<Db> {
+    pub fn parse(value: impl Into<String>) -> Result<Self, AppError> {
+        let value = value.into();
         Db::validate(&value).map_err(|reason| AppError::invalid("id", reason))?;
         Ok(Self { value, _db: PhantomData })
     }
 
-    /// Reconstruye `Cast<T, Db>` directamente desde el valor nativo leído del driver de BD.
+    /// Reconstruye `Cast<Db>` directamente desde el valor nativo leído del driver de BD.
     pub fn from_db(db_value: Db) -> Result<Self, AppError> {
         let value = Db::from_db(db_value).map_err(AppError::database)?;
         Ok(Self { value, _db: PhantomData })
     }
 
     #[inline]
-    pub fn get(&self) -> &T {
+    pub fn as_str(&self) -> &str {
         &self.value
     }
 
     #[inline]
-    pub fn into_inner(self) -> T {
+    pub fn into_inner(self) -> String {
         self.value
     }
 
-    /// Devuelve el valor convertido al tipo nativo de la BD (`i64`, `String`, `ObjectId`, `Uuid`...).
+    /// Devuelve el valor convertido al tipo nativo de la BD (`ObjectId`, `FlexibleId`, `Uuid`, `i64`).
     pub fn to_db(&self) -> Result<Db, AppError> {
         Db::to_db(&self.value).map_err(|reason| AppError::invalid("id", reason))
     }
@@ -265,13 +236,13 @@ impl<T, Db: DbRepr<T>> Cast<T, Db> {
         Db: Serialize,
     {
         let db_val = self.to_db()?;
-        with_db_mode(|| bson::serialize_to_bson(&db_val))
+        bson::serialize_to_bson(&db_val)
             .map_err(|e| AppError::database(format!("failed to encode value to BSON: {e}")))
     }
 }
 
-impl<T, Db> Deref for Cast<T, Db> {
-    type Target = T;
+impl<Db> Deref for Cast<Db> {
+    type Target = str;
 
     #[inline]
     fn deref(&self) -> &Self::Target {
@@ -279,179 +250,261 @@ impl<T, Db> Deref for Cast<T, Db> {
     }
 }
 
-impl<T: Clone, Db> Clone for Cast<T, Db> {
+impl<Db> AsRef<str> for Cast<Db> {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        &self.value
+    }
+}
+
+impl<Db> Clone for Cast<Db> {
     fn clone(&self) -> Self {
         Self { value: self.value.clone(), _db: PhantomData }
     }
 }
 
-impl<T: Copy, Db> Copy for Cast<T, Db> {}
-
-impl<T: PartialEq, Db> PartialEq for Cast<T, Db> {
+impl<Db> PartialEq for Cast<Db> {
     fn eq(&self, other: &Self) -> bool {
         self.value == other.value
     }
 }
 
-impl<T: Eq, Db> Eq for Cast<T, Db> {}
+impl<Db> Eq for Cast<Db> {}
 
-impl<T: PartialOrd, Db> PartialOrd for Cast<T, Db> {
+impl<Db> PartialOrd for Cast<Db> {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        self.value.partial_cmp(&other.value)
+        Some(self.cmp(other))
     }
 }
 
-impl<T: Ord, Db> Ord for Cast<T, Db> {
+impl<Db> Ord for Cast<Db> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.value.cmp(&other.value)
     }
 }
 
-impl<T: Hash, Db> Hash for Cast<T, Db> {
+impl<Db> Hash for Cast<Db> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.value.hash(state);
     }
 }
 
-impl<T: fmt::Debug, Db> fmt::Debug for Cast<T, Db> {
+impl<Db> fmt::Debug for Cast<Db> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Cast({:?})", self.value)
     }
 }
 
-impl<T: fmt::Display, Db> fmt::Display for Cast<T, Db> {
+impl<Db> fmt::Display for Cast<Db> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.value.fmt(f)
+        f.write_str(&self.value)
     }
 }
 
-impl<T, Db> FromStr for Cast<T, Db>
-where
-    T: FromStr,
-    Db: DbRepr<T>,
-{
+impl<Db: DbRepr> FromStr for Cast<Db> {
     type Err = AppError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let parsed = s
-            .trim()
-            .parse::<T>()
-            .map_err(|_| AppError::invalid("id", "invalid identifier format"))?;
-        Self::parse(parsed)
+        Self::parse(s.trim())
     }
 }
 
-impl<Db: DbRepr<String>> PartialEq<&str> for Cast<String, Db> {
+impl<Db> PartialEq<&str> for Cast<Db> {
     fn eq(&self, other: &&str) -> bool {
         self.value == *other
     }
 }
 
-impl<T, Db> Serialize for Cast<T, Db>
-where
-    T: Serialize,
-    Db: DbRepr<T> + Serialize,
-{
+impl<Db: DbRepr + Serialize> Serialize for Cast<Db> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if is_db_mode() {
+        if !serializer.is_human_readable() {
             let db_val = Db::to_db(&self.value).map_err(serde::ser::Error::custom)?;
             db_val.serialize(serializer)
         } else {
-            self.value.serialize(serializer)
+            serializer.serialize_str(&self.value)
         }
     }
 }
 
-impl<'de, T, Db> Deserialize<'de> for Cast<T, Db>
-where
-    T: Deserialize<'de>,
-    Db: DbRepr<T> + Deserialize<'de>,
-{
+impl<'de, Db: DbRepr + Deserialize<'de>> Deserialize<'de> for Cast<Db> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        if is_db_mode() {
+        if !deserializer.is_human_readable() {
             let db_val = Db::deserialize(deserializer)?;
             let value = Db::from_db(db_val).map_err(de::Error::custom)?;
             Ok(Self { value, _db: PhantomData })
         } else {
-            let value = T::deserialize(deserializer)?;
+            let value = String::deserialize(deserializer)?;
             Db::validate(&value).map_err(de::Error::custom)?;
             Ok(Self { value, _db: PhantomData })
         }
     }
 }
 
+/// Declara un newtype nominal sobre `Cast<Db>` para evitar mezclar IDs de distintos dominios.
+///
+/// Ejemplos:
+/// - `engine::define_id!(pub UserId => engine::ObjectId);` (incluye `generate()` y `Default`)
+/// - `engine::define_id!(pub StationId => engine::FlexibleId, manual);` (sin `generate()`)
+#[macro_export]
+macro_rules! define_id {
+    ($vis:vis $name:ident => $db:ty) => {
+        $crate::define_id!($vis $name => $db, manual);
+
+        impl $name {
+            #[inline]
+            pub fn generate() -> Self {
+                Self($crate::Cast::<$db>::generate())
+            }
+        }
+
+        impl Default for $name {
+            #[inline]
+            fn default() -> Self {
+                Self::generate()
+            }
+        }
+    };
+    ($vis:vis $name:ident => $db:ty, manual) => {
+        #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+        $vis struct $name($crate::Cast<$db>);
+
+        impl $name {
+            #[inline]
+            pub fn parse(value: impl Into<String>) -> Result<Self, $crate::AppError> {
+                $crate::Cast::parse(value).map(Self)
+            }
+
+            #[inline]
+            pub fn from_db(db_value: $db) -> Result<Self, $crate::AppError> {
+                $crate::Cast::from_db(db_value).map(Self)
+            }
+
+            #[inline]
+            pub fn into_inner(self) -> String {
+                self.0.into_inner()
+            }
+        }
+
+        impl std::ops::Deref for $name {
+            type Target = $crate::Cast<$db>;
+
+            #[inline]
+            fn deref(&self) -> &Self::Target {
+                &self.0
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                std::fmt::Display::fmt(&self.0, f)
+            }
+        }
+
+        impl std::str::FromStr for $name {
+            type Err = $crate::AppError;
+
+            fn from_str(s: &str) -> Result<Self, Self::Err> {
+                s.parse::<$crate::Cast<$db>>().map(Self)
+            }
+        }
+
+        impl PartialEq<&str> for $name {
+            fn eq(&self, other: &&str) -> bool {
+                self.0 == *other
+            }
+        }
+
+        impl $crate::__serde::Serialize for $name {
+            #[inline]
+            fn serialize<S: $crate::__serde::Serializer>(
+                &self,
+                serializer: S,
+            ) -> Result<S::Ok, S::Error> {
+                self.0.serialize(serializer)
+            }
+        }
+
+        impl<'de> $crate::__serde::Deserialize<'de> for $name {
+            #[inline]
+            fn deserialize<D: $crate::__serde::Deserializer<'de>>(
+                deserializer: D,
+            ) -> Result<Self, D::Error> {
+                $crate::Cast::deserialize(deserializer).map(Self)
+            }
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    define_id!(LegacySeqId => i64, manual);
+
     #[test]
-    fn integer_string_casts_work_without_optional_features() {
-        let bridged_i64 =
-            Cast::<String, i64>::from_db(9_007_199_254_740_993_i64).expect("from_db i64");
-        assert_eq!(serde_json::to_string(&bridged_i64).expect("json i64"), "\"9007199254740993\"");
-        assert_eq!(
-            with_db_mode(|| serde_json::to_string(&bridged_i64)).expect("db mode i64"),
-            "9007199254740993"
-        );
-        assert_eq!(bridged_i64.to_db().expect("to_db i64"), 9_007_199_254_740_993_i64);
-        assert!(serde_json::from_str::<Cast<String, i64>>("\"abc\"").is_err());
+    fn i64_cast_and_define_id_work_without_optional_features() {
+        let bridged = Cast::<i64>::from_db(9_007_199_254_740_993_i64).expect("from_db i64");
+        assert_eq!(serde_json::to_string(&bridged).expect("json i64"), "\"9007199254740993\"");
+        assert_eq!(bridged.to_db().expect("to_db i64"), 9_007_199_254_740_993_i64);
+        assert!(serde_json::from_str::<Cast<i64>>("\"abc\"").is_err());
 
-        let bridged_i32 = Cast::<String, i32>::from_db(-42_i32).expect("from_db i32");
-        assert_eq!(serde_json::to_string(&bridged_i32).expect("json i32"), "\"-42\"");
-        assert_eq!(with_db_mode(|| serde_json::to_string(&bridged_i32)).expect("db i32"), "-42");
-        assert_eq!(bridged_i32.to_db().expect("to_db i32"), -42_i32);
-        assert!(serde_json::from_str::<Cast<String, i32>>("\"not_i32\"").is_err());
-
-        let bridged_u64 = Cast::<String, u64>::from_db(42_u64).expect("from_db u64");
-        assert_eq!(serde_json::to_string(&bridged_u64).expect("json u64"), "\"42\"");
-        assert_eq!(with_db_mode(|| serde_json::to_string(&bridged_u64)).expect("db u64"), "42");
-        assert_eq!(bridged_u64.to_db().expect("to_db u64"), 42_u64);
-        assert!(serde_json::from_str::<Cast<String, u64>>("\"-1\"").is_err());
+        let typed: LegacySeqId = "42".parse().expect("parse newtype");
+        assert_eq!(typed, "42");
+        assert_eq!(typed.to_db().expect("to_db"), 42_i64);
+        assert_eq!(serde_json::to_string(&typed).expect("json"), "\"42\"");
+        assert_eq!(LegacySeqId::parse("42").expect("parse").into_inner(), "42");
+        assert_eq!(LegacySeqId::from_db(42).expect("from_db"), "42");
     }
 
     #[cfg(feature = "mongo")]
     #[test]
     fn string_to_objectid_bridges_json_and_bson_when_mongo_enabled() {
-        let oid = ObjectId::parse_str("65f0a1b2c3d4e5f60718293a").expect("oid");
-        let id: Cast<String, ObjectId> = Cast::from_oid(oid);
+        define_id!(SampleId => ObjectId);
+        define_id!(StationId => FlexibleId, manual);
 
+        let oid = ObjectId::parse_str("65f0a1b2c3d4e5f60718293a").expect("oid");
+        let id = SampleId::from_db(oid).expect("from_db oid");
         assert_eq!(id.as_str(), "65f0a1b2c3d4e5f60718293a");
         assert_eq!(serde_json::to_string(&id).expect("json"), "\"65f0a1b2c3d4e5f60718293a\"");
         assert_eq!(id.to_bson().expect("bson"), Bson::ObjectId(oid));
+        assert!(!SampleId::generate().is_empty());
+        assert_eq!(SampleId::parse(oid.to_hex()).expect("parse").into_inner(), oid.to_hex());
 
-        assert!(serde_json::from_str::<Cast<String, ObjectId>>("\"not-an-id\"").is_err());
+        assert!(serde_json::from_str::<Cast<ObjectId>>("\"not-an-id\"").is_err());
         assert!(
-            serde_json::from_str::<Cast<String, ObjectId>>(
-                r#"{"$oid":"65f0a1b2c3d4e5f60718293a"}"#
-            )
-            .is_err()
+            serde_json::from_str::<Cast<ObjectId>>(r#"{"$oid":"65f0a1b2c3d4e5f60718293a"}"#)
+                .is_err()
         );
 
-        let flex_oid: Cast<String, FlexibleId> =
+        let flex_oid: StationId =
             serde_json::from_str("\"65f0a1b2c3d4e5f60718293a\"").expect("flex oid");
         assert_eq!(flex_oid.to_bson().expect("bson"), Bson::ObjectId(oid));
 
-        let flex_str: Cast<String, FlexibleId> =
-            serde_json::from_str("\"MX-WH-01\"").expect("flex str");
+        let flex_str: StationId = serde_json::from_str("\"MX-WH-01\"").expect("flex str");
         assert_eq!(flex_str.to_bson().expect("bson"), Bson::String("MX-WH-01".into()));
+        assert_eq!(StationId::parse("MX-WH-01").expect("parse").into_inner(), "MX-WH-01");
+        assert_eq!(
+            StationId::from_db(FlexibleId::ObjectId(oid)).expect("from_db"),
+            oid.to_hex().as_str()
+        );
     }
 
     #[cfg(feature = "uuid")]
     #[test]
     fn uuid_v7_and_v4_casts_bridge_string_and_native_uuid() {
-        let id = Cast::<String, Uuid>::new_v7();
+        let id = Cast::<Uuid>::new_v7();
         assert_eq!(id.len(), 36);
 
         let native: Uuid = id.to_db().expect("native uuid");
         assert_eq!(native.get_version_num(), 7);
 
-        let restored = Cast::<String, Uuid>::from_db(native).expect("from_db");
+        let restored = Cast::<Uuid>::from_db(native).expect("from_db");
         assert_eq!(restored, id);
 
         let json = serde_json::to_string(&id).expect("json");
-        let from_json: Cast<String, Uuid> = serde_json::from_str(&json).expect("decode");
+        let from_json: Cast<Uuid> = serde_json::from_str(&json).expect("decode");
         assert_eq!(from_json, id);
 
-        assert!(serde_json::from_str::<Cast<String, Uuid>>("\"not-a-uuid\"").is_err());
+        assert!(serde_json::from_str::<Cast<Uuid>>("\"not-a-uuid\"").is_err());
     }
 }

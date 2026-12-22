@@ -19,7 +19,7 @@ use tower_http::{
 use super::layers::{request_timeout, trace_context};
 use crate::error::{AppError, AppResult};
 
-const DEFAULT_MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
+const DEFAULT_MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 
 pub async fn not_found(method: Method, uri: Uri) -> AppError {
     AppError::censored(

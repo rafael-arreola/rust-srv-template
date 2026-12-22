@@ -41,8 +41,8 @@ check_forbidden "C1" "clients/ no importa stores/, services/, http/, engine::{db
 check_forbidden "V1" "services/ no importa http/, bootstrap, routes, engine::{web,db} ni llama *Store::new(" \
   "$(scan_code "service/src/services" '(crate::(http|bootstrap|routes)|engine::(web|db)|[A-Za-z0-9_]+Store::new\()')"
 
-check_forbidden "H1" "http/ no importa stores/, clients/, engine::db ni Mongo::" \
-  "$(scan_code "service/src/http" '(crate::(stores|clients)|engine::db|Mongo::)')"
+check_forbidden "H1" "http/ no importa stores/, clients/, engine::db ni MongoDb" \
+  "$(scan_code "service/src/http" '(crate::(stores|clients)|engine::db|MongoDb)')"
 
 check_forbidden "R1" "service/src/ no usa tokio::spawn" \
   "$(scan_code "service/src" 'tokio::spawn')"

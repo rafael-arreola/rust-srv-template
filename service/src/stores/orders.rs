@@ -1,5 +1,5 @@
-use engine::db::{BsonExt, IndexModel, IndexOptions, MongoCollection, doc};
-use engine::{AppError, AppResult, Mongo};
+use engine::db::{BsonExt, Collection, IndexModel, IndexOptions, doc, is_duplicate_key};
+use engine::{AppError, AppResult, MongoDb};
 
 use crate::models::{Order, OrderId};
 
@@ -12,16 +12,16 @@ pub enum PlaceOutcome {
     AlreadyPlaced(Order),
 }
 
-/// Almacén de `Order` sobre `MongoCollection<Order>` con lectura en primario.
+/// Almacén de `Order` sobre `Collection<Order>` nativo con lectura en primario.
 #[derive(Clone)]
 pub struct OrderStore {
-    col: MongoCollection<Order>,
+    col: Collection<Order>,
 }
 
 impl OrderStore {
     /// Inicializa el almacén sobre la colección `orders`.
-    pub fn new() -> AppResult<Self> {
-        Ok(Self { col: Mongo::collection(COL)? })
+    pub fn new(db: &MongoDb) -> Self {
+        Self { col: db.collection(COL) }
     }
 
     /// Asegura el índice único por `(user_id, idempotency_key)` en `orders`.
@@ -39,7 +39,8 @@ impl OrderStore {
                     .build(),
             )
             .build();
-        self.col.create_indexes(vec![index]).await
+        self.col.create_indexes(vec![index]).await?;
+        Ok(())
     }
 
     /// Inserta una orden de forma idempotente respecto a `(user_id, idempotency_key)`.
@@ -52,8 +53,8 @@ impl OrderStore {
     #[tracing::instrument(skip_all)]
     pub async fn insert_idempotent(&self, order: &Order) -> AppResult<PlaceOutcome> {
         match self.col.insert_one(order).await {
-            Ok(()) => Ok(PlaceOutcome::Inserted),
-            Err(err) if err.code() == "ALREADY_EXISTS" => {
+            Ok(_) => Ok(PlaceOutcome::Inserted),
+            Err(err) if is_duplicate_key(&err) => {
                 let existing = self
                     .col
                     .find_one(doc! {
@@ -69,13 +70,13 @@ impl OrderStore {
 
                 Ok(PlaceOutcome::AlreadyPlaced(existing))
             }
-            Err(err) => Err(err),
+            Err(err) => Err(err.into()),
         }
     }
 
     /// Busca una orden por su identificador.
     #[tracing::instrument(skip_all)]
     pub async fn find_by_id(&self, id: &OrderId) -> AppResult<Option<Order>> {
-        self.col.find_one(doc! { "_id": id.to_bson()? }).await
+        Ok(self.col.find_one(doc! { "_id": id.to_bson()? }).await?)
     }
 }

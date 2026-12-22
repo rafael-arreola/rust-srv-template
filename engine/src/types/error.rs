@@ -24,13 +24,11 @@ struct AppErrorInner {
     internal_detail: Option<String>,
     origin: String,
     details: Option<serde_json::Value>,
-    breadcrumbs: Vec<String>,
     severity: ErrorSeverity,
 }
 
-/// Contenedor unificado de error gobernado por `StatusCode` con rastreo automático de saltos (`#[track_caller]`):
+/// Contenedor unificado de error gobernado por `StatusCode` con origen automático (`#[track_caller]`):
 /// - `origin`: archivo y línea exactos donde nació el error.
-/// - `breadcrumbs`: ruta completa de saltos (`archivo:línea -> contexto`) para consola/logs.
 /// - `details`: datos estructurados opcionales enviados al cliente en `error.details`.
 #[derive(Debug, Clone)]
 pub struct AppError(Box<AppErrorInner>);
@@ -40,9 +38,6 @@ impl fmt::Display for AppError {
         write!(f, "[{}] {} (at {})", self.0.code, self.0.public_message, self.0.origin)?;
         if let Some(ref detail) = self.0.internal_detail {
             write!(f, " | internal: {detail}")?;
-        }
-        if !self.0.breadcrumbs.is_empty() {
-            write!(f, " | trace: [{}]", self.0.breadcrumbs.join(" -> "))?;
         }
         Ok(())
     }
@@ -102,7 +97,6 @@ impl AppError {
             internal_detail,
             origin: format!("{}:{}", loc.file(), loc.line()),
             details: None,
-            breadcrumbs: Vec::new(),
             severity: default_severity(status),
         }))
     }
@@ -152,16 +146,10 @@ impl AppError {
     }
 
     pub fn internal_detail(&self) -> String {
-        let base = if let Some(ref detail) = self.0.internal_detail {
+        if let Some(ref detail) = self.0.internal_detail {
             format!("{} ({detail})", self.0.origin)
         } else {
             format!("{}: {}", self.0.origin, self.0.public_message)
-        };
-
-        if self.0.breadcrumbs.is_empty() {
-            base
-        } else {
-            format!("{base} -> {}", self.0.breadcrumbs.join(" -> "))
         }
     }
 
@@ -194,52 +182,15 @@ impl AppError {
         self
     }
 
-    /// Registra un salto con ubicación automática (`archivo:línea`) y contexto descriptivo.
-    #[track_caller]
-    pub fn trace(self, context: impl Into<String>) -> Self {
-        self.record_hop(Location::caller(), Some(context.into()))
-    }
-
-    /// Registra únicamente el archivo y línea del salto actual sin requerir mensaje manual.
-    #[track_caller]
-    pub fn trace_here(self) -> Self {
-        self.record_hop(Location::caller(), None)
-    }
-
-    fn record_hop(mut self, loc: &'static Location<'static>, note: Option<String>) -> Self {
-        let step = match note {
-            Some(msg) => format!("{}:{} ({msg})", loc.file(), loc.line()),
-            None => format!("{}:{}", loc.file(), loc.line()),
-        };
-        self.0.breadcrumbs.push(step);
-        self
-    }
-
-    pub fn breadcrumbs(&self) -> &[String] {
-        &self.0.breadcrumbs
-    }
-
-    /// Devuelve la ruta forense completa desde el origen hasta el último salto registrado.
-    pub fn full_trace(&self) -> Vec<String> {
-        let mut trace = Vec::with_capacity(self.0.breadcrumbs.len().saturating_add(1));
-        let root = match &self.0.internal_detail {
-            Some(detail) => format!("{} -> {detail}", self.0.origin),
-            None => format!("{} -> {}", self.0.origin, self.0.public_message),
-        };
-        trace.push(root);
-        trace.extend(self.0.breadcrumbs.clone());
-        trace
-    }
-
     fn emit_log(&self) {
-        let trace_json = serde_json::to_string(&self.full_trace()).unwrap_or_default();
+        let detail = self.internal_detail();
         match self.0.severity {
             ErrorSeverity::Error => {
                 tracing::error!(
                     error.code = %self.0.code,
                     error.message = %self.0.public_message,
                     error.origin = %self.0.origin,
-                    error.trace = %trace_json,
+                    error.detail = %detail,
                     http.status_code = self.0.status.as_u16(),
                     "HTTP request error"
                 );
@@ -249,7 +200,7 @@ impl AppError {
                     error.code = %self.0.code,
                     error.message = %self.0.public_message,
                     error.origin = %self.0.origin,
-                    error.trace = %trace_json,
+                    error.detail = %detail,
                     http.status_code = self.0.status.as_u16(),
                     "HTTP request rejected"
                 );
@@ -259,7 +210,7 @@ impl AppError {
                     error.code = %self.0.code,
                     error.message = %self.0.public_message,
                     error.origin = %self.0.origin,
-                    error.trace = %trace_json,
+                    error.detail = %detail,
                     http.status_code = self.0.status.as_u16(),
                     "HTTP request rejected"
                 );
@@ -404,29 +355,6 @@ impl AppError {
 
 pub type AppResult<T> = Result<T, AppError>;
 
-/// Extensión para encadenar saltos de rastreo sobre cualquier `Result<T, AppError>`.
-pub trait TraceExt<T> {
-    #[track_caller]
-    fn trace(self, context: impl Into<String>) -> Result<T, AppError>;
-
-    #[track_caller]
-    fn trace_here(self) -> Result<T, AppError>;
-}
-
-impl<T> TraceExt<T> for Result<T, AppError> {
-    #[track_caller]
-    fn trace(self, context: impl Into<String>) -> Result<T, AppError> {
-        let loc = Location::caller();
-        self.map_err(|err| err.record_hop(loc, Some(context.into())))
-    }
-
-    #[track_caller]
-    fn trace_here(self) -> Result<T, AppError> {
-        let loc = Location::caller();
-        self.map_err(|err| err.record_hop(loc, None))
-    }
-}
-
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         self.emit_log();
@@ -440,30 +368,15 @@ impl IntoResponse for AppError {
 mod tests {
     use super::*;
 
-    fn step_one() -> AppResult<()> {
+    fn create_error() -> AppResult<()> {
         Err(AppError::not_found("Order", "ord_1"))
     }
 
-    fn step_two() -> AppResult<()> {
-        step_one().trace("verificando orden en checkout")
-    }
-
-    fn step_three() -> AppResult<()> {
-        step_two().trace_here()
-    }
-
     #[test]
-    fn captures_origin_and_every_hop_with_file_and_line() {
-        let err = step_three().expect_err("must fail");
-        let trace = err.full_trace();
-        assert_eq!(trace.len(), 3);
-        assert!(trace.first().is_some_and(|s| s.contains("error.rs:") && s.contains("ord_1")));
-        assert!(
-            trace
-                .get(1)
-                .is_some_and(|s| s.contains("error.rs:") && s.contains("verificando orden"))
-        );
-        assert!(trace.get(2).is_some_and(|s| s.contains("error.rs:")));
+    fn captures_origin_and_status_code() {
+        let err = create_error().expect_err("must fail");
+        assert!(err.origin().contains("error.rs:"));
+        assert!(err.internal_detail().contains("ord_1"));
         assert_eq!(err.code(), "NOT_FOUND");
         assert_eq!(err.status_code(), StatusCode::NOT_FOUND);
         assert_eq!(AppError::status(429, "slow down").code(), "TOO_MANY_REQUESTS");

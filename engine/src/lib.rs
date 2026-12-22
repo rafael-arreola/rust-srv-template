@@ -7,6 +7,8 @@ pub mod web;
 pub use axum;
 #[cfg(feature = "multipart")]
 pub use axum_typed_multipart;
+#[doc(hidden)]
+pub use serde as __serde;
 
 // Familias accesibles también como submódulos cortos (`engine::db`, `engine::env`, `engine::cast`...).
 pub use runtime::{env, telemetry};
@@ -19,14 +21,14 @@ pub use web::{extractors, response};
 // Re-exports directos de uso cotidiano en `use engine::{...}`.
 pub use axum::http::StatusCode;
 pub use runtime::{ConfigError, Telemetry, TracerGuard};
-pub use stores::{Http, HttpClient, QueryResult};
 #[cfg(feature = "mongo")]
-pub use stores::{Mongo, MongoCollection, MongoDb};
+pub use stores::MongoDb;
 #[cfg(feature = "redis")]
-pub use stores::{Redis, RedisProvider};
+pub use stores::RedisProvider;
+pub use stores::{HttpClient, QueryResult};
 #[cfg(feature = "uuid")]
 pub use types::Uuid;
-pub use types::{AppError, AppResult, Cast, DelegatedCredential, TraceExt, UtcDateTime};
+pub use types::{AppError, AppResult, Cast, DelegatedCredential, UtcDateTime};
 #[cfg(feature = "mongo")]
 pub use types::{FlexibleId, ObjectId};
 pub use web::ServerLauncher;
@@ -41,10 +43,10 @@ where
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(err) => {
             if tracing::dispatcher::has_been_set() {
-                let breadcrumbs = serde_json::to_string(&err.full_trace()).unwrap_or_default();
                 tracing::error!(
                     error.code = %err.code(),
-                    error.breadcrumbs = %breadcrumbs,
+                    error.origin = %err.origin(),
+                    error.detail = %err.internal_detail(),
                     "Service terminated with a fatal error"
                 );
             } else {

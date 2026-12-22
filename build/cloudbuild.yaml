@@ -8,9 +8,10 @@
 # - Exposición: `--allow-unauthenticated` publica el servicio en internet. Los endpoints de
 #   ejemplo no montan `engine::web::auth` por defecto, así que así desplegado responden sin
 #   autenticación. Cámbialo a `--no-allow-unauthenticated` (IAM / IAP / API Gateway delante) o
-#   registra tus proveedores con `Auth::register` y protégelos en `service/src/routes.rs`.
-# - CORS: este pipeline no declara `CORS_ORIGINS`, y su default en `service/src/envs.rs` es `*`.
-#   Declara los orígenes exactos (`--set-env-vars=CORS_ORIGINS=https://app.ejemplo.com,...`).
+#   protege tus rutas con `.with_bearer_auth`, `.with_header_auth` o `.with_relay_auth` en
+#   `service/src/routes.rs`.
+# - CORS: `CORS_ORIGINS` usa `*` (permisivo) por defecto. Si tu servicio requiere restringir
+#   orígenes, pásalos explícitamente (`--set-env-vars=CORS_ORIGINS=https://app.ejemplo.com,...`).
 # - `_SERVICE_ENV`, `_DEBUG_LEVEL`, cuenta de servicio y secretos son decisiones del servicio.
 steps:
   - id: "Building container image"
@@ -48,8 +49,6 @@ steps:
       # env vars from substitutions
       - "--set-env-vars=MONGO_DB=$_MONGO_DB"
       - "--set-secrets=^##^MONGO_URL=$_MONGO_URL"
-      - "--set-env-vars=REDIS_PREFIX=$_REDIS_PREFIX"
-      - "--set-secrets=^##^REDIS_URL=$_REDIS_URL"
 
 substitutions:
   _SERVICE_NAME: "rust-srv-template"
@@ -59,9 +58,6 @@ substitutions:
   _MONGO_DB: "service-name-db"
   # Nombre de secreto, nunca la cadena de conexión
   _MONGO_URL: "mongo-url-secret:latest"
-  _REDIS_PREFIX: "rust-srv-template"
-  # Nombre de secreto, nunca la cadena de conexión
-  _REDIS_URL: "redis-url-secret:latest"
   _ARTIFACT_REGISTRY: "us-docker.pkg.dev/$PROJECT_ID/artifacts"
   _REGION: "us-central1"
   _CACHE: "$_SERVICE_NAME-cache"

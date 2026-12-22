@@ -1,14 +1,15 @@
 use serde::{Deserialize, Serialize};
 
-use engine::{AppError, AppResult, Cast, ObjectId, UtcDateTime};
+use engine::{AppError, AppResult, UtcDateTime};
 
 const MIN_NAME_CHARS: usize = 2;
 
-pub type UserId = Cast<String, ObjectId>;
+engine::define_id!(pub UserId => engine::ObjectId);
 
-/// Modelo `User`: `id` es `String` en Rust/JSON y se castea a `ObjectId` en MongoDB.
+/// Modelo `User`: `id` se expone y persiste como `_id` (`String` en JSON y `ObjectId` en MongoDB).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
+    #[serde(rename = "_id")]
     pub id: UserId,
     pub name: String,
     pub email: String,
@@ -22,7 +23,7 @@ pub struct User {
 impl User {
     pub fn new(name: String, email: String, now: UtcDateTime) -> AppResult<Self> {
         Ok(Self {
-            id: Cast::generate(),
+            id: UserId::generate(),
             name: Self::normalize_name(&name)?,
             email: Self::normalize_email(&email),
             version: 0,

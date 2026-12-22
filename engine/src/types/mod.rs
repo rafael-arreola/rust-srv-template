@@ -9,5 +9,5 @@ pub use cast::Uuid;
 #[cfg(feature = "mongo")]
 pub use cast::{FlexibleId, ObjectId};
 pub use context::DelegatedCredential;
-pub use error::{AppError, AppResult, TraceExt};
+pub use error::{AppError, AppResult};
 pub use time::UtcDateTime;

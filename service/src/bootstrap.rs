@@ -1,4 +1,4 @@
-use engine::AppResult;
+use engine::{AppResult, HttpClient, MongoDb};
 
 use crate::clients::CarrierClient;
 use crate::envs;
@@ -22,15 +22,17 @@ engine::provide!(AppContext =>
 );
 
 impl AppContext {
-    pub async fn init() -> AppResult<Self> {
+    pub async fn init(db: &MongoDb, http: &HttpClient) -> AppResult<Self> {
         let env = envs::get()?;
 
-        let user_store = UserStore::new()?;
-        let order_store = OrderStore::new()?;
+        let user_store = UserStore::new(db);
+        let order_store = OrderStore::new(db);
         tokio::try_join!(user_store.init_indexes(), order_store.init_indexes())?;
 
         let carrier = match (&env.carrier_url, &env.carrier_api_key) {
-            (Some(url), Some(key)) => Some(CarrierClient::new(url.clone(), key.clone())?),
+            (Some(url), Some(key)) => {
+                Some(CarrierClient::new(http.clone(), url.clone(), key.clone())?)
+            }
             _ => None,
         };
 

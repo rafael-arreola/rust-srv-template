@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use tokio::sync::{Mutex, RwLock};
 
 use crate::error::{AppError, AppResult};
-use crate::net::{Http, HttpClient};
+use crate::net::HttpClient;
 
 const CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 const REFRESH_COOLDOWN: Duration = Duration::from_secs(30);
@@ -113,15 +113,7 @@ struct JwksState {
 pub struct JwksVerifier(Arc<JwksState>);
 
 impl JwksVerifier {
-    pub async fn new(config: JwksConfig) -> AppResult<Self> {
-        let http = match Http::try_get() {
-            Some(client) => client,
-            None => HttpClient::try_new()?,
-        };
-        Self::with_http(config, http).await
-    }
-
-    pub async fn with_http(config: JwksConfig, http: HttpClient) -> AppResult<Self> {
+    pub async fn new(config: JwksConfig, http: HttpClient) -> AppResult<Self> {
         let jwks_url = config.jwks_url.trim().to_string();
         if jwks_url.is_empty() {
             return Err(AppError::internal("JWKS verifier requires a non-empty jwks_url"));
@@ -275,7 +267,7 @@ async fn fetch_jwks_keys(
         .header(header::ACCEPT, "application/json")
         .send()
         .await
-        .map_err(|e| AppError::external_service("JWKS", e.to_string()))?;
+        .map_err(|e| crate::net::map_client_error("JWKS", e))?;
 
     if !response.status().is_success() {
         return Err(AppError::external_service(

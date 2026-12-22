@@ -4,7 +4,8 @@ use std::sync::OnceLock;
 use engine::env::{self, ConfigError};
 use engine::{AppError, AppResult};
 
-pub const USER_AGENT: &str = "x99/service";
+/// Cabecera `User-Agent` aplicada a toda petición HTTP saliente del servicio.
+pub const USER_AGENT: &str = "x/example-agent";
 
 static ENV: OnceLock<Env> = OnceLock::new();
 
@@ -48,20 +49,14 @@ impl fmt::Debug for Env {
 
 impl Env {
     fn load() -> Result<Self, ConfigError> {
-        let service_env = env::or("SERVICE_ENV", "DEV".to_string())?;
-        let cors_origins = env::or("CORS_ORIGINS", "*".to_string())?;
-        if !service_env.eq_ignore_ascii_case("DEV") && cors_origins.trim() == "*" {
-            return Err(ConfigError::Invalid { name: "CORS_ORIGINS" });
-        }
-
         Ok(Self {
             service_name: env::required("SERVICE_NAME")?,
-            service_env,
+            service_env: env::or("SERVICE_ENV", "DEV".to_string())?,
             project_id: env::or("PROJECT_ID", String::new())?,
             debug_level: env::or("DEBUG_LEVEL", "info".to_string())?,
 
             port: env::or("PORT", 3000)?,
-            cors_origins,
+            cors_origins: env::or("CORS_ORIGINS", "*".to_string())?,
 
             mongo_url: env::required("MONGO_URL")?,
             mongo_db: env::required("MONGO_DB")?,

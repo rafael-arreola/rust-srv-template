@@ -9,7 +9,7 @@ pub mod stores;
 
 use std::process::ExitCode;
 
-use engine::{AppResult, Http, Mongo, ServerLauncher, Telemetry};
+use engine::{AppResult, HttpClient, MongoDb, ServerLauncher, Telemetry};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -27,10 +27,10 @@ async fn run() -> AppResult<()> {
 
     tracing::info!("Starting {} (env: {})", env.service_name, env.service_env);
 
-    Mongo::connect(&env.mongo_url, &env.mongo_db).await?;
-    Http::init(envs::USER_AGENT)?;
+    let db = MongoDb::connect(&env.mongo_url, &env.mongo_db, &env.service_name).await?;
+    let http = HttpClient::with_user_agent(envs::USER_AGENT)?;
 
-    let state = bootstrap::AppContext::init().await?;
+    let state = bootstrap::AppContext::init(&db, &http).await?;
 
     ServerLauncher::new(routes::build(state))
         .with_port(env.port)

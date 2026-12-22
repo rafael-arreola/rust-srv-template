@@ -1,7 +1,8 @@
 use engine::db::{
-    BsonExt, IndexModel, IndexOptions, MongoCollection, QueryResult, doc, escape_regex,
+    BsonExt, Collection, IndexModel, IndexOptions, QueryResult, ReturnDocument, doc, escape_regex,
+    paginate,
 };
-use engine::{AppResult, Mongo, UtcDateTime};
+use engine::{AppResult, MongoDb, UtcDateTime};
 
 use crate::models::{User, UserId};
 
@@ -21,16 +22,16 @@ pub enum UpdateOutcome<T> {
     NotFound,
 }
 
-/// Almacén de `User` sobre `MongoCollection<User>` con lectura en primario.
+/// Almacén de `User` sobre `Collection<User>` nativo con lectura en primario.
 #[derive(Clone)]
 pub struct UserStore {
-    col: MongoCollection<User>,
+    col: Collection<User>,
 }
 
 impl UserStore {
     /// Inicializa el almacén sobre la colección `users`.
-    pub fn new() -> AppResult<Self> {
-        Ok(Self { col: Mongo::collection(COL)? })
+    pub fn new(db: &MongoDb) -> Self {
+        Self { col: db.collection(COL) }
     }
 
     /// Asegura los índices único por `(email, deleted_at)` y de listado activo en `users`.
@@ -54,7 +55,8 @@ impl UserStore {
                 .options(IndexOptions::builder().name("users_active_list_idx".to_string()).build())
                 .build(),
         ];
-        self.col.create_indexes(indexes).await
+        self.col.create_indexes(indexes).await?;
+        Ok(())
     }
 
     /// Inserta un nuevo documento `User`.
@@ -63,19 +65,22 @@ impl UserStore {
     /// Retorna `AppError::already_exists` ante colisión de índice único o `AppError::database`.
     #[tracing::instrument(skip_all)]
     pub async fn insert(&self, user: &User) -> AppResult<()> {
-        self.col.insert_one(user).await
+        self.col.insert_one(user).await?;
+        Ok(())
     }
 
     /// Busca un usuario activo (`deleted_at` nulo) por su identificador.
     #[tracing::instrument(skip_all)]
     pub async fn find_active(&self, id: &UserId) -> AppResult<Option<User>> {
-        self.col.find_one(doc! { "_id": id.to_bson()?, "deleted_at": null }).await
+        Ok(self.col.find_one(doc! { "_id": id.to_bson()?, "deleted_at": null }).await?)
     }
 
     /// Verifica si existe un usuario activo con el correo indicado.
     #[tracing::instrument(skip_all)]
     pub async fn email_exists(&self, email: &str) -> AppResult<bool> {
-        self.col.exists(doc! { "email": email, "deleted_at": null }).await
+        let count =
+            self.col.count_documents(doc! { "email": email, "deleted_at": null }).limit(1).await?;
+        Ok(count > 0)
     }
 
     /// Lista usuarios activos paginados aplicando búsqueda textual opcional sobre `name` y `email`.
@@ -98,7 +103,7 @@ impl UserStore {
             );
         }
 
-        self.col.paginate(query, doc! { "created_at": -1, "_id": -1 }, skip, limit).await
+        paginate(&self.col, query, doc! { "created_at": -1, "_id": -1 }, skip, limit).await
     }
 
     /// Actualiza `name`, `email` y `updated_at` con control de concurrencia optimista sobre `version`.
@@ -121,7 +126,12 @@ impl UserStore {
             "$inc": { "version": 1 },
         };
 
-        if let Some(updated) = self.col.find_one_and_update(filter, changes).await? {
+        if let Some(updated) = self
+            .col
+            .find_one_and_update(filter, changes)
+            .return_document(ReturnDocument::After)
+            .await?
+        {
             return Ok(UpdateOutcome::Updated(updated));
         }
 
@@ -136,7 +146,7 @@ impl UserStore {
     pub async fn soft_delete(&self, id: &UserId, now: UtcDateTime) -> AppResult<bool> {
         let filter = doc! { "_id": id.to_bson()?, "deleted_at": null };
         let update = doc! { "$set": { "deleted_at": now.to_bson() } };
-        let res = self.col.raw().update_one(filter, update).await?;
+        let res = self.col.update_one(filter, update).await?;
         Ok(res.matched_count > 0)
     }
 }

@@ -9,9 +9,6 @@ use time::format_description::well_known::{
 };
 use time::{OffsetDateTime, UtcOffset};
 
-#[cfg(feature = "mongo")]
-use crate::cast::is_db_mode;
-
 const RFC3339_MILLIS_CONFIG: EncodedConfig = Iso8601Config::DEFAULT
     .set_time_precision(TimePrecision::Second { decimal_digits: NonZeroU8::new(3) })
     .encode();
@@ -98,7 +95,7 @@ impl fmt::Display for UtcDateTime {
 impl Serialize for UtcDateTime {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[cfg(feature = "mongo")]
-        if is_db_mode() {
+        if !serializer.is_human_readable() {
             return bson::DateTime::from_time_0_3(self.0).serialize(serializer);
         }
 
@@ -118,7 +115,7 @@ fn parse_rfc3339_utc<E: de::Error>(raw: &str) -> Result<UtcDateTime, E> {
 impl<'de> Deserialize<'de> for UtcDateTime {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[cfg(feature = "mongo")]
-        if is_db_mode() {
+        if !deserializer.is_human_readable() {
             return match bson::Bson::deserialize(deserializer)? {
                 bson::Bson::DateTime(bdt) => Ok(Self(bdt.to_time_0_3())),
                 bson::Bson::String(s) => parse_rfc3339_utc(&s),

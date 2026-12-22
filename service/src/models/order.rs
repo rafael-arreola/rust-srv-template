@@ -2,9 +2,9 @@ use serde::{Deserialize, Serialize};
 
 use super::shared::Money;
 use super::user::UserId;
-use engine::{AppError, AppResult, Cast, ObjectId, UtcDateTime};
+use engine::{AppError, AppResult, UtcDateTime};
 
-pub type OrderId = Cast<String, ObjectId>;
+engine::define_id!(pub OrderId => engine::ObjectId);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -37,9 +37,10 @@ impl OrderItem {
     }
 }
 
-/// Modelo `Order`: `id` y `user_id` son `String` en Rust/JSON y se castean a `ObjectId` en MongoDB.
+/// Modelo `Order`: `id` se expone y persiste como `_id` (`String` en JSON y `ObjectId` en MongoDB).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Order {
+    #[serde(rename = "_id")]
     pub id: OrderId,
     pub user_id: UserId,
     pub idempotency_key: String,
@@ -64,7 +65,7 @@ impl Order {
             .ok_or_else(|| AppError::invalid("items", "an order needs at least one item"))?;
 
         Ok(Self {
-            id: Cast::generate(),
+            id: OrderId::generate(),
             user_id,
             idempotency_key,
             items,

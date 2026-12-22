@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::{
     Router,
@@ -21,10 +21,14 @@ use tracing_opentelemetry::OpenTelemetrySpanExt;
 use crate::error::AppError;
 
 pub async fn trace_context(req: Request<Body>, next: Next) -> axum::http::Response<Body> {
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    let started = Instant::now();
+
     let span = tracing::info_span!(
         "http.request",
-        http.method = %req.method(),
-        http.target = %req.uri().path(),
+        http.method = %method,
+        http.target = %path,
     );
 
     if let Some(remote_context) = extract_remote_context(req.headers())
@@ -34,7 +38,20 @@ pub async fn trace_context(req: Request<Body>, next: Next) -> axum::http::Respon
     }
 
     let otel_context = span.context();
-    next.run(req).with_context(otel_context).instrument(span).await
+    let response = next.run(req).with_context(otel_context).instrument(span).await;
+
+    if path != "/healthz" {
+        let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        tracing::info!(
+            http.method = %method,
+            http.target = %path,
+            http.status_code = response.status().as_u16(),
+            latency_ms,
+            "HTTP request completed"
+        );
+    }
+
+    response
 }
 
 pub async fn request_timeout(

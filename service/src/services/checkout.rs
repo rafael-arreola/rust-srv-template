@@ -1,4 +1,4 @@
-use engine::{AppError, AppResult, StatusCode, TraceExt};
+use engine::{AppError, AppResult, StatusCode};
 
 use crate::clients::CarrierClient;
 use crate::models::{Order, OrderItem, UserId};
@@ -46,25 +46,16 @@ impl CheckoutService {
         idempotency_key: String,
         items: Vec<OrderItem>,
     ) -> AppResult<Order> {
-        let user = self
-            .users
-            .find_active(&user_id)
-            .await
-            .map_err(|err| {
-                if err.status_code() == StatusCode::NOT_FOUND {
-                    AppError::business_rule("user_id does not reference an active user")
-                        .with_internal(err.internal_detail())
-                } else {
-                    err
-                }
-            })
-            .trace("Error verificando usuario para checkout")?;
+        let user = self.users.find_active(&user_id).await.map_err(|err| {
+            if err.status_code() == StatusCode::NOT_FOUND {
+                AppError::business_rule("user_id does not reference an active user")
+                    .with_internal(err.internal_detail())
+            } else {
+                err
+            }
+        })?;
 
-        let order = self
-            .orders
-            .place(user.id, idempotency_key, items)
-            .await
-            .trace("Fallo creando la orden durante el proceso de checkout")?;
+        let order = self.orders.place(user.id, idempotency_key, items).await?;
 
         tracing::info!(
             order_id = %order.id,
