@@ -1,7 +1,4 @@
-use engine::db::{
-    BsonExt, Collection, Document, IndexModel, IndexOptions, decode_entity, doc, encode_entity,
-    is_duplicate_key,
-};
+use engine::db::{BsonExt, IndexModel, IndexOptions, MongoCollection, doc};
 use engine::{AppError, AppResult, Mongo};
 
 use crate::models::{Order, OrderId};
@@ -15,29 +12,19 @@ pub enum PlaceOutcome {
     AlreadyPlaced(Order),
 }
 
-/// Almacén de `Order`: obtiene la conexión del singleton `Mongo` sin DI y encapsula
-/// las fórmulas BSON e índices sobre `mongodb::Collection<Document>`.
+/// Almacén de `Order` sobre `MongoCollection<Order>` con lectura en primario.
 #[derive(Clone)]
 pub struct OrderStore {
-    col: Collection<Document>,
+    col: MongoCollection<Order>,
 }
 
 impl OrderStore {
-    /// Inicializa el almacén sobre la colección `orders` con lectura en primario.
-    ///
-    /// # Retorno
-    /// Devuelve una instancia de `OrderStore`.
-    ///
-    /// # Errores
-    /// Retorna error si la conexión `Mongo` no ha sido inicializada.
+    /// Inicializa el almacén sobre la colección `orders`.
     pub fn new() -> AppResult<Self> {
         Ok(Self { col: Mongo::collection(COL)? })
     }
 
-    /// Crea el índice único por `(user_id, idempotency_key)` en la colección `orders`.
-    ///
-    /// # Retorno
-    /// Devuelve `Ok(())` cuando el índice queda asegurado.
+    /// Asegura el índice único por `(user_id, idempotency_key)` en `orders`.
     ///
     /// # Errores
     /// Retorna `AppError::database` si falla la creación del índice en MongoDB.
@@ -52,25 +39,21 @@ impl OrderStore {
                     .build(),
             )
             .build();
-        self.col.create_indexes(vec![index]).await?;
-        Ok(())
+        self.col.create_indexes(vec![index]).await
     }
 
     /// Inserta una orden de forma idempotente respecto a `(user_id, idempotency_key)`.
     ///
-    /// # Parámetros
-    /// - `order`: entidad `Order` a registrar.
-    ///
     /// # Retorno
-    /// Devuelve `PlaceOutcome::Inserted` si se insertó o `PlaceOutcome::AlreadyPlaced(Order)` con la orden existente si la llave ya existía.
+    /// `Inserted` si es nueva o `AlreadyPlaced(Order)` si la llave ya existía.
     ///
     /// # Errores
-    /// Retorna `AppError::database` si falla la serialización, la lectura de la orden previa o MongoDB.
+    /// Retorna `AppError::database` si la colisión no corresponde a una orden legible.
     #[tracing::instrument(skip_all)]
     pub async fn insert_idempotent(&self, order: &Order) -> AppResult<PlaceOutcome> {
-        match self.col.insert_one(encode_entity(order)?).await {
-            Ok(_) => Ok(PlaceOutcome::Inserted),
-            Err(err) if is_duplicate_key(&err) => {
+        match self.col.insert_one(order).await {
+            Ok(()) => Ok(PlaceOutcome::Inserted),
+            Err(err) if err.code() == "ALREADY_EXISTS" => {
                 let existing = self
                     .col
                     .find_one(doc! {
@@ -84,25 +67,15 @@ impl OrderStore {
                         )
                     })?;
 
-                Ok(PlaceOutcome::AlreadyPlaced(decode_entity(existing)?))
+                Ok(PlaceOutcome::AlreadyPlaced(existing))
             }
-            Err(err) => Err(err.into()),
+            Err(err) => Err(err),
         }
     }
 
     /// Busca una orden por su identificador.
-    ///
-    /// # Parámetros
-    /// - `id`: identificador `OrderId` de la orden.
-    ///
-    /// # Retorno
-    /// Devuelve `Some(Order)` si existe o `None` en caso contrario.
-    ///
-    /// # Errores
-    /// Retorna error si `id` no puede convertirse a BSON o falla la consulta/decodificación.
     #[tracing::instrument(skip_all)]
     pub async fn find_by_id(&self, id: &OrderId) -> AppResult<Option<Order>> {
-        let doc = self.col.find_one(doc! { "_id": id.to_bson()? }).await?;
-        doc.map(decode_entity).transpose()
+        self.col.find_one(doc! { "_id": id.to_bson()? }).await
     }
 }

@@ -4,6 +4,8 @@ use std::sync::OnceLock;
 use engine::env::{self, ConfigError};
 use engine::{AppError, AppResult};
 
+pub const USER_AGENT: &str = "x99/service";
+
 static ENV: OnceLock<Env> = OnceLock::new();
 
 /// Catálogo único de variables de entorno del microservicio.
@@ -25,9 +27,6 @@ pub struct Env {
     /// Secreto: puede incluir credenciales en la URI; nunca se imprime en `Debug`.
     pub mongo_url: String,
     pub mongo_db: String,
-    /// Secreto: puede incluir credenciales en la URI; nunca se imprime en `Debug`.
-    pub redis_url: String,
-    pub redis_prefix: String,
 
     // Integraciones secundarias (opcionales)
     pub carrier_url: Option<String>,
@@ -43,26 +42,29 @@ impl fmt::Debug for Env {
             .field("service_env", &self.service_env)
             .field("port", &self.port)
             .field("mongo_db", &self.mongo_db)
-            .field("redis_prefix", &self.redis_prefix)
             .finish_non_exhaustive()
     }
 }
 
 impl Env {
     fn load() -> Result<Self, ConfigError> {
+        let service_env = env::or("SERVICE_ENV", "DEV".to_string())?;
+        let cors_origins = env::or("CORS_ORIGINS", "*".to_string())?;
+        if !service_env.eq_ignore_ascii_case("DEV") && cors_origins.trim() == "*" {
+            return Err(ConfigError::Invalid { name: "CORS_ORIGINS" });
+        }
+
         Ok(Self {
             service_name: env::required("SERVICE_NAME")?,
-            service_env: env::or("SERVICE_ENV", "DEV".to_string())?,
+            service_env,
             project_id: env::or("PROJECT_ID", String::new())?,
             debug_level: env::or("DEBUG_LEVEL", "info".to_string())?,
 
             port: env::or("PORT", 3000)?,
-            cors_origins: env::or("CORS_ORIGINS", "*".to_string())?,
+            cors_origins,
 
             mongo_url: env::required("MONGO_URL")?,
             mongo_db: env::required("MONGO_DB")?,
-            redis_url: env::required("REDIS_URL")?,
-            redis_prefix: env::required("REDIS_PREFIX")?,
             carrier_url: env::optional("CARRIER_URL")?,
             carrier_api_key: env::optional("CARRIER_API_KEY")?,
         })

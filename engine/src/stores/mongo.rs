@@ -1,14 +1,16 @@
 use std::future::Future;
+use std::marker::PhantomData;
 use std::ops::Deref;
 use std::time::Duration;
 
 use futures::TryStreamExt;
 use mongodb::{
-    Client, ClientSession, Collection, Database,
+    Client, ClientSession, Collection, Database, IndexModel,
     bson::{self, Document, doc},
     error::{Error as MongoError, ErrorKind as MongoErrorKind, WriteFailure},
     options::{
-        Acknowledgment, ClientOptions, CollectionOptions, ReadPreference, SelectionCriteria,
+        Acknowledgment, ClientOptions, CollectionOptions, ReadPreference, ReturnDocument,
+        SelectionCriteria,
     },
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -51,6 +53,19 @@ impl MongoDb {
             .selection_criteria(SelectionCriteria::ReadPreference(ReadPreference::Primary))
             .build();
         self.db.collection_with_options(name, options)
+    }
+
+    pub fn secondary_collection(&self, name: &str) -> Collection<Document> {
+        let options = CollectionOptions::builder()
+            .selection_criteria(SelectionCriteria::ReadPreference(
+                ReadPreference::SecondaryPreferred { options: None },
+            ))
+            .build();
+        self.db.collection_with_options(name, options)
+    }
+
+    pub fn collection<E>(&self, name: &str) -> MongoCollection<E> {
+        MongoCollection::new(self.db.clone(), self.primary_collection(name))
     }
 
     pub async fn start_session(&self) -> AppResult<ClientSession> {
@@ -111,12 +126,22 @@ impl Mongo {
     }
 
     #[track_caller]
-    pub fn collection(name: &str) -> AppResult<Collection<Document>> {
+    pub fn collection<E>(name: &str) -> AppResult<MongoCollection<E>> {
+        Ok(Self::db()?.collection(name))
+    }
+
+    #[track_caller]
+    pub fn collection_named<E>(instance: &str, name: &str) -> AppResult<MongoCollection<E>> {
+        Ok(Self::db_named(instance)?.collection(name))
+    }
+
+    #[track_caller]
+    pub fn raw_collection(name: &str) -> AppResult<Collection<Document>> {
         Ok(Self::db()?.primary_collection(name))
     }
 
     #[track_caller]
-    pub fn collection_named(instance: &str, name: &str) -> AppResult<Collection<Document>> {
+    pub fn raw_collection_named(instance: &str, name: &str) -> AppResult<Collection<Document>> {
         Ok(Self::db_named(instance)?.primary_collection(name))
     }
 
@@ -237,15 +262,279 @@ pub fn encode_entity<E: Serialize>(entity: &E) -> AppResult<Document> {
 }
 
 /// Deserializa un `Document` (incluyendo proyecciones parciales) hacia `E` activando `with_db_mode`
-/// y mapeando `_id` -> `id`.
+/// y copiando `_id` -> `id` (conservando `_id` para compatibilidad con `#[serde(rename = "_id")]`).
 pub fn decode_entity<E: DeserializeOwned>(mut doc: Document) -> AppResult<E> {
     if !doc.contains_key("id")
-        && let Some(id) = doc.remove("_id")
+        && let Some(id) = doc.get("_id").cloned()
     {
         doc.insert("id", id);
     }
     with_db_mode(|| bson::deserialize_from_document(doc))
         .map_err(|e| AppError::database(format!("BSON decode error: {e}")))
+}
+
+fn is_index_or_ns_not_found(err: &MongoError) -> bool {
+    if let MongoErrorKind::Command(command_error) = &*err.kind
+        && matches!(command_error.code, 26 | 27)
+    {
+        return true;
+    }
+    let msg = err.to_string();
+    msg.contains("NamespaceNotFound")
+        || msg.contains("IndexNotFound")
+        || msg.contains("ns does not exist")
+        || msg.contains("index not found")
+}
+
+/// Elimina un índice obsoleto ignorando colección o índice inexistentes (`26`/`27`).
+#[tracing::instrument(skip_all)]
+pub async fn drop_index_if_exists(col: &Collection<Document>, index_name: &str) -> AppResult<()> {
+    match col.drop_index(index_name).await {
+        Ok(()) => Ok(()),
+        Err(err) if is_index_or_ns_not_found(&err) => Ok(()),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Elimina un índice únicamente cuando existe con llaves distintas a `expected_keys`.
+#[tracing::instrument(skip_all)]
+pub async fn drop_mismatched_index(
+    col: &Collection<Document>,
+    index_name: &str,
+    expected_keys: &Document,
+) -> AppResult<()> {
+    let cursor = match col.list_indexes().await {
+        Ok(cursor) => cursor,
+        Err(err) if is_index_or_ns_not_found(&err) => return Ok(()),
+        Err(err) => return Err(err.into()),
+    };
+    let indexes: Vec<IndexModel> = cursor.try_collect().await?;
+    let needs_drop = indexes.into_iter().any(|idx| {
+        idx.options.as_ref().and_then(|opt| opt.name.as_deref()) == Some(index_name)
+            && &idx.keys != expected_keys
+    });
+    if needs_drop {
+        drop_index_if_exists(col, index_name).await?;
+    }
+    Ok(())
+}
+
+/// Wrapper tipado y liviano sobre `Collection<Document>` que encapsula `encode_entity` y `decode_entity`.
+pub struct MongoCollection<E> {
+    db: Database,
+    col: Collection<Document>,
+    _entity: PhantomData<fn() -> E>,
+}
+
+impl<E> Clone for MongoCollection<E> {
+    fn clone(&self) -> Self {
+        Self { db: self.db.clone(), col: self.col.clone(), _entity: PhantomData }
+    }
+}
+
+impl<E> MongoCollection<E> {
+    pub fn new(db: Database, col: Collection<Document>) -> Self {
+        Self { db, col, _entity: PhantomData }
+    }
+
+    pub fn primary(&self) -> Self {
+        let options = CollectionOptions::builder()
+            .selection_criteria(SelectionCriteria::ReadPreference(ReadPreference::Primary))
+            .build();
+        Self::new(self.db.clone(), self.db.collection_with_options(self.col.name(), options))
+    }
+
+    pub fn secondary(&self) -> Self {
+        let options = CollectionOptions::builder()
+            .selection_criteria(SelectionCriteria::ReadPreference(
+                ReadPreference::SecondaryPreferred { options: None },
+            ))
+            .build();
+        Self::new(self.db.clone(), self.db.collection_with_options(self.col.name(), options))
+    }
+
+    #[inline]
+    pub fn raw(&self) -> &Collection<Document> {
+        &self.col
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub async fn create_indexes(
+        &self,
+        indexes: impl IntoIterator<Item = IndexModel>,
+    ) -> AppResult<()> {
+        self.col.create_indexes(indexes).await?;
+        Ok(())
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub async fn drop_index_if_exists(&self, index_name: &str) -> AppResult<()> {
+        drop_index_if_exists(&self.col, index_name).await
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub async fn drop_mismatched_index(
+        &self,
+        index_name: &str,
+        expected_keys: &Document,
+    ) -> AppResult<()> {
+        drop_mismatched_index(&self.col, index_name, expected_keys).await
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub async fn exists(&self, filter: Document) -> AppResult<bool> {
+        let count = self.col.count_documents(filter).limit(1).await?;
+        Ok(count > 0)
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub async fn count(&self, filter: Document) -> AppResult<u64> {
+        Ok(self.col.count_documents(filter).await?)
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub async fn delete_one(&self, filter: Document) -> AppResult<bool> {
+        let res = self.col.delete_one(filter).await?;
+        Ok(res.deleted_count > 0)
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub async fn delete_many(&self, filter: Document) -> AppResult<u64> {
+        let res = self.col.delete_many(filter).await?;
+        Ok(res.deleted_count)
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub async fn find_one_as<P: DeserializeOwned>(
+        &self,
+        filter: Document,
+        projection: Document,
+    ) -> AppResult<Option<P>> {
+        let doc = self.col.find_one(filter).projection(projection).await?;
+        doc.map(decode_entity).transpose()
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub async fn find_many_as<P: DeserializeOwned>(
+        &self,
+        filter: Document,
+        projection: Document,
+        sort: Option<Document>,
+        limit: Option<i64>,
+    ) -> AppResult<Vec<P>> {
+        let mut action = self.col.find(filter).projection(projection);
+        if let Some(sort_doc) = sort {
+            action = action.sort(sort_doc);
+        }
+        if let Some(limit_val) = limit {
+            action = action.limit(limit_val);
+        }
+        let cursor = action.await?;
+        let docs: Vec<Document> = cursor.try_collect().await?;
+        docs.into_iter().map(decode_entity).collect()
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub async fn aggregate<P: DeserializeOwned>(
+        &self,
+        pipeline: impl IntoIterator<Item = Document>,
+    ) -> AppResult<Vec<P>> {
+        let cursor = self.col.aggregate(pipeline).await?;
+        let docs: Vec<Document> = cursor.try_collect().await?;
+        docs.into_iter().map(decode_entity).collect()
+    }
+}
+
+impl<E: Serialize> MongoCollection<E> {
+    #[tracing::instrument(skip_all)]
+    pub async fn insert_one(&self, entity: &E) -> AppResult<()> {
+        self.col.insert_one(encode_entity(entity)?).await?;
+        Ok(())
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub async fn insert_many(&self, entities: &[E]) -> AppResult<usize> {
+        if entities.is_empty() {
+            return Ok(0);
+        }
+        let docs = entities.iter().map(encode_entity).collect::<AppResult<Vec<_>>>()?;
+        let res = self.col.insert_many(docs).await?;
+        Ok(res.inserted_ids.len())
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub async fn insert_many_unordered(&self, entities: &[E]) -> AppResult<usize> {
+        if entities.is_empty() {
+            return Ok(0);
+        }
+        let docs = entities.iter().map(encode_entity).collect::<AppResult<Vec<_>>>()?;
+        let res = self.col.insert_many(docs).ordered(false).await?;
+        Ok(res.inserted_ids.len())
+    }
+}
+
+impl<E: DeserializeOwned> MongoCollection<E> {
+    #[tracing::instrument(skip_all)]
+    pub async fn find_one(&self, filter: Document) -> AppResult<Option<E>> {
+        let doc = self.col.find_one(filter).await?;
+        doc.map(decode_entity).transpose()
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub async fn find_many(
+        &self,
+        filter: Document,
+        sort: Option<Document>,
+        limit: Option<i64>,
+    ) -> AppResult<Vec<E>> {
+        let mut action = self.col.find(filter);
+        if let Some(sort_doc) = sort {
+            action = action.sort(sort_doc);
+        }
+        if let Some(limit_val) = limit {
+            action = action.limit(limit_val);
+        }
+        let cursor = action.await?;
+        let docs: Vec<Document> = cursor.try_collect().await?;
+        docs.into_iter().map(decode_entity).collect()
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub async fn find_one_and_update(
+        &self,
+        filter: Document,
+        update: Document,
+    ) -> AppResult<Option<E>> {
+        let doc = self
+            .col
+            .find_one_and_update(filter, update)
+            .return_document(ReturnDocument::After)
+            .await?;
+        doc.map(decode_entity).transpose()
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub async fn paginate(
+        &self,
+        filter: Document,
+        sort: Document,
+        skip: u64,
+        limit: u32,
+    ) -> AppResult<QueryResult<E>> {
+        paginate(&self.col, filter, sort, skip, limit).await
+    }
+}
+
+impl<E: Serialize + DeserializeOwned> MongoCollection<E> {
+    #[tracing::instrument(skip_all)]
+    pub async fn find_one_and_replace(&self, filter: Document, entity: &E) -> AppResult<Option<E>> {
+        let doc = self
+            .col
+            .find_one_and_replace(filter, encode_entity(entity)?)
+            .return_document(ReturnDocument::After)
+            .await?;
+        doc.map(decode_entity).transpose()
+    }
 }
 
 /// Ejecuta conteo y consulta paginada en paralelo, decodificando cada documento con `decode_entity`.
@@ -317,5 +606,29 @@ mod tests {
         assert_eq!(from_legacy, entity);
 
         assert_eq!(escape_regex("a+b*(c)"), r"a\+b\*\(c\)");
+    }
+
+    #[test]
+    fn decode_entity_supports_both_id_and_renamed_underscore_id_projections() {
+        #[derive(Debug, PartialEq, Eq, Deserialize)]
+        struct IdProjection {
+            id: Cast<String, ObjectId>,
+        }
+
+        #[derive(Debug, PartialEq, Eq, Deserialize)]
+        struct RenamedIdProjection {
+            #[serde(rename = "_id")]
+            id: Cast<String, ObjectId>,
+        }
+
+        let oid = ObjectId::parse_str("65f0a1b2c3d4e5f60718293a").expect("oid");
+        let expected = Cast::from_oid(oid);
+
+        let by_id: IdProjection = decode_entity(doc! { "_id": oid }).expect("id proj");
+        assert_eq!(by_id.id, expected);
+
+        let by_renamed: RenamedIdProjection =
+            decode_entity(doc! { "_id": oid }).expect("renamed id proj");
+        assert_eq!(by_renamed.id, expected);
     }
 }

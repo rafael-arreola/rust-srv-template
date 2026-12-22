@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-# `auth`, `mongo` y `redis` vienen activos por defecto; usa `default-features = false` para elegir un subconjunto
+# `auth` y `mongo` vienen activos por defecto; activa `redis`, `uuid` o `multipart` solo si los usas
 engine = { version = "0.1.0", path = "../engine" }
 serde.workspace = true
 tokio.workspace = true

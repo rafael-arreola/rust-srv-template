@@ -1,10 +1,13 @@
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::{
     Router,
     extract::DefaultBodyLimit,
     http::{HeaderName, HeaderValue, Method, StatusCode, Uri, header},
+    routing::get,
 };
 use tokio::signal;
 use tower_http::{
@@ -45,6 +48,8 @@ pub struct ServerLauncher {
     request_timeout: Duration,
     body_limit_bytes: usize,
     default_fallbacks_enabled: bool,
+    health_check_enabled: bool,
+    draining: Arc<AtomicBool>,
 }
 
 impl ServerLauncher {
@@ -57,6 +62,8 @@ impl ServerLauncher {
             request_timeout: Duration::from_secs(30),
             body_limit_bytes: DEFAULT_MAX_BODY_BYTES,
             default_fallbacks_enabled: true,
+            health_check_enabled: true,
+            draining: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -90,8 +97,13 @@ impl ServerLauncher {
         self
     }
 
-    /// Ensambla el `Router` final con fallbacks `404`/`405` y la pila completa de middlewares
-    /// (reutilizable tanto en `run` como en pruebas HTTP en memoria con `oneshot`).
+    pub fn with_health_check(mut self, enabled: bool) -> Self {
+        self.health_check_enabled = enabled;
+        self
+    }
+
+    /// Ensambla el `Router` final con `/healthz`, fallbacks `404`/`405` y la pila completa de
+    /// middlewares (reutilizable tanto en `run` como en pruebas HTTP en memoria con `oneshot`).
     pub fn into_router(self) -> AppResult<Router> {
         let exposed = [header::CONTENT_DISPOSITION, HeaderName::from_static("x-trace-id")];
         let cors = if self.cors_origins == "*" {
@@ -107,6 +119,22 @@ impl ServerLauncher {
         };
 
         let mut base = self.router;
+        if self.health_check_enabled {
+            let draining = Arc::clone(&self.draining);
+            base = base.route(
+                "/healthz",
+                get(move || {
+                    let draining = Arc::clone(&draining);
+                    async move {
+                        if draining.load(Ordering::SeqCst) {
+                            StatusCode::SERVICE_UNAVAILABLE
+                        } else {
+                            StatusCode::OK
+                        }
+                    }
+                }),
+            );
+        }
         if self.default_fallbacks_enabled {
             base = base.fallback(not_found).method_not_allowed_fallback(method_not_allowed);
         }
@@ -127,6 +155,7 @@ impl ServerLauncher {
     pub async fn run(self) -> AppResult<()> {
         let http_port = self.http_port;
         let drain_timeout = self.drain_timeout;
+        let draining = Arc::clone(&self.draining);
         let app = self.into_router()?;
 
         let addr = SocketAddr::from(([0, 0, 0, 0], http_port));
@@ -140,6 +169,7 @@ impl ServerLauncher {
 
         let graceful = axum::serve(listener, app).with_graceful_shutdown(async move {
             shutdown_signal().await;
+            draining.store(true, Ordering::SeqCst);
             let _ = drain_tx.send(());
         });
 
@@ -283,5 +313,41 @@ mod tests {
             .expect("ok");
         assert_eq!(r405.status(), StatusCode::METHOD_NOT_ALLOWED);
         assert!(r405.headers().get(header::ALLOW).is_some());
+    }
+
+    #[tokio::test]
+    async fn healthz_reflects_draining_and_can_be_disabled() {
+        use std::sync::Arc;
+        use std::sync::atomic::Ordering;
+
+        use super::ServerLauncher;
+
+        let launcher = ServerLauncher::new(Router::new());
+        let draining = Arc::clone(&launcher.draining);
+        let app = launcher.into_router().expect("router");
+
+        let ok = app
+            .clone()
+            .oneshot(Request::get("/healthz").body(Body::empty()).expect("req"))
+            .await
+            .expect("ok");
+        assert_eq!(ok.status(), StatusCode::OK);
+
+        draining.store(true, Ordering::SeqCst);
+        let unavailable = app
+            .oneshot(Request::get("/healthz").body(Body::empty()).expect("req"))
+            .await
+            .expect("ok");
+        assert_eq!(unavailable.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let disabled = ServerLauncher::new(Router::new())
+            .with_health_check(false)
+            .into_router()
+            .expect("router");
+        let missing = disabled
+            .oneshot(Request::get("/healthz").body(Body::empty()).expect("req"))
+            .await
+            .expect("ok");
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     }
 }

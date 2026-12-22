@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-default = ["auth", "mongo", "redis"]
+default = ["auth", "mongo"]
 auth = ["dep:async-trait", "dep:jsonwebtoken"]
 mongo = ["dep:bson", "dep:futures", "dep:mongodb"]
 redis = ["dep:redis"]
