@@ -1,0 +1,38 @@
+id: in-test-context
+language: Rust
+rule:
+  any:
+    - inside:
+        kind: mod_item
+        stopBy: end
+        follows:
+          kind: attribute_item
+          regex: 'cfg\([^)]*\btest\b'
+          stopBy:
+            not:
+              any:
+                - kind: attribute_item
+                - kind: line_comment
+                - kind: block_comment
+    - inside:
+        kind: function_item
+        stopBy: end
+        follows:
+          kind: attribute_item
+          regex: '^#\[(?:(?:tokio|async_std|actix_rt)::)?test\b'
+          stopBy:
+            not:
+              any:
+                - kind: attribute_item
+                - kind: line_comment
+                - kind: block_comment
+    - kind: function_item
+      follows:
+        kind: attribute_item
+        regex: '^#\[(?:(?:tokio|async_std|actix_rt)::)?test\b'
+        stopBy:
+          not:
+            any:
+              - kind: attribute_item
+              - kind: line_comment
+              - kind: block_comment

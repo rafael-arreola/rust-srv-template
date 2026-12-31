@@ -1,0 +1,116 @@
+id: stores-no-bson-or-collection-in-pub
+language: Rust
+severity: error
+files:
+  - "service/src/stores/**/*.rs"
+rule:
+  all:
+    - any:
+        - kind: type_identifier
+          regex: '^(Collection|Document|Bson|Database|Client)$'
+        - kind: scoped_type_identifier
+          has:
+            field: name
+            regex: '^(Collection|Document|Bson|Database|Client)$'
+    - any:
+        - all:
+            - inside:
+                kind: function_item
+                stopBy: end
+                has:
+                  kind: visibility_modifier
+                  regex: '^pub$'
+            - not:
+                inside:
+                  kind: block
+                  stopBy: end
+        - inside:
+            kind: field_declaration
+            stopBy: end
+            all:
+              - has:
+                  kind: visibility_modifier
+                  regex: '^pub$'
+              - inside:
+                  kind: struct_item
+                  stopBy: end
+                  has:
+                    kind: visibility_modifier
+                    regex: '^pub$'
+message: "stores/ no puede exponer tipos BSON ni primitivas del driver (Collection, Document, Bson, Database, Client) en firmas pub."
+note: "Encapsula Collection<T>, Document y Bson dentro del store y expón únicamente tipos de crate::models::*, *Filter, QueryResult<T>, enums de resultado y primitivas Rust en la API pública."
+---
+id: stores-index-model-requires-options
+language: Rust
+severity: error
+files:
+  - "service/src/stores/**/*.rs"
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: field
+          regex: '^build$'
+    - has:
+        stopBy: end
+        pattern: IndexModel::builder()
+    - not:
+        has:
+          stopBy: end
+          kind: field_expression
+          has:
+            field: field
+            regex: '^options$'
+message: "IndexModel::builder() debe configurar .options(IndexOptions::builder().name(...).build())."
+note: "Prefiere engine::db::named_index(name, keys, unique) en init_indexes(); si construyes IndexModel::builder() manualmente, configura .options(IndexOptions::builder().name(\"<coleccion>_<campos>_idx\".to_string()).build())."
+---
+id: stores-index-options-requires-name
+language: Rust
+severity: error
+files:
+  - "service/src/stores/**/*.rs"
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: field
+          regex: '^build$'
+    - has:
+        stopBy: end
+        pattern: IndexOptions::builder()
+    - not:
+        has:
+          stopBy: end
+          pattern: IndexModel::builder()
+    - not:
+        has:
+          stopBy: end
+          kind: field_expression
+          has:
+            field: field
+            regex: '^name$'
+message: "IndexOptions::builder() debe definir un nombre explícito con .name(...)."
+note: "Prefiere engine::db::named_index(name, keys, unique); si usas IndexOptions::builder() manualmente, llama .name(\"<coleccion>_<campos>_idx\".to_string()) antes de .build()."
+---
+id: stores-doc-id-raw-string
+language: Rust
+severity: warning
+files:
+  - "service/src/stores/**/*.rs"
+rule:
+  kind: macro_invocation
+  all:
+    - has:
+        field: macro
+        regex: '^(?:engine::db::)?doc$'
+    - has:
+        kind: token_tree
+        regex: '"(?:_id|[a-z0-9_]+_at)"\s*:\s*[^,}]+\.(?:as_str|to_string|to_hex)\s*\(\s*\)'
+message: "Posible comparación de \"_id\" o \"*_at\" como string crudo dentro de doc!."
+note: "Pasa el *Id o UtcDateTime directamente a doc! (ej. doc! { \"_id\": id, \"updated_at\": now }) gracias a From<T> for Bson para no comparar contra strings crudos. Ignora este aviso solo si la colección almacena realmente un String."

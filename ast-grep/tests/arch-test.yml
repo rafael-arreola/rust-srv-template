@@ -1,0 +1,191 @@
+id: arch-models-forbidden-imports
+valid:
+  - |
+    use serde::{Deserialize, Serialize};
+    use engine::{AppError, AppResult, UtcDateTime};
+  - |
+    use crate::models::shared::Money;
+    use engine::time::UtcDateTime;
+  - |
+    use crate::{models::{stores}, models::stores::Item};
+  - |
+    pub struct PickupRequest {
+        pub address: String,
+    }
+invalid:
+  - |
+    use crate::stores::UserStore;
+  - |
+    use crate::{a::{b}, stores::X};
+  - |
+    use crate::{a::{b}, stores::sub::{X}};
+  - |
+    use crate::{models::User, services::UserService};
+  - |
+    use crate::{models::User, app::AppContext};
+  - |
+    use engine::{AppResult, db::doc};
+  - |
+    use validator::Validate;
+  - |
+    #[derive(Deserialize, Validate)]
+    struct Bad {
+        #[validate(length(min = 1))]
+        name: String,
+    }
+---
+id: arch-stores-forbidden-imports
+valid:
+  - |
+    use engine::db::{Collection, doc};
+    use crate::models::{User, UserId};
+  - |
+    use crate::{models::{services}, models::services::Tag};
+  - |
+    use super::helper_fn;
+invalid:
+  - |
+    use crate::services::UserService;
+  - |
+    use crate::{a::{b}, services::X};
+  - |
+    use crate::{models::User, clients::CarrierClient};
+  - |
+    use crate::app::AppContext;
+  - |
+    use engine::{AppResult, web::Router};
+  - |
+    fn f() {
+        let _ = crate::http::users::routes();
+    }
+---
+id: arch-clients-forbidden-imports
+valid:
+  - |
+    use engine::{AppError, AppResult, HttpClient};
+    use crate::models::User;
+  - |
+    use crate::{models::{stores}, models::stores::Tag};
+  - |
+    use super::shared_header;
+invalid:
+  - |
+    use crate::stores::OrderStore;
+  - |
+    use crate::{a::{b}, stores::X};
+  - |
+    use crate::{models::User, services::OrderService};
+  - |
+    use crate::app::AppContext;
+  - |
+    use engine::{AppResult, MongoDb};
+  - |
+    use engine::{HttpClient, web::ApiResponse};
+---
+id: arch-services-forbidden-imports
+valid:
+  - |
+    use crate::models::{User, UserId};
+    use crate::stores::{UserFilter, UserStore};
+    use crate::clients::CarrierClient;
+  - |
+    use crate::{models::{http}, models::http::Tag};
+  - |
+    pub struct CreateOrderCommand {
+        pub user_id: UserId,
+    }
+invalid:
+  - |
+    use crate::http::users::routes;
+  - |
+    use crate::{a::{b}, http::X};
+  - |
+    use crate::{models::User, app::AppContext};
+  - |
+    use crate::{models::User, bootstrap::AppContext};
+  - |
+    use engine::{AppResult, db::doc};
+  - |
+    use engine::{AppResult, web::ApiResponse};
+  - |
+    pub fn build(req: OrderResource) -> UserDto {
+        todo!()
+    }
+---
+id: arch-services-no-direct-instantiation
+valid:
+  - |
+    impl OrderService {
+        pub fn new(store: OrderStore) -> Self {
+            Self { store }
+        }
+    }
+  - |
+    let cmd = OrderCommand::new(user_id);
+invalid:
+  - |
+    fn build(db: &MongoDb) {
+        let _store = UserStore::new(db);
+    }
+  - |
+    fn build(db: &MongoDb) {
+        let _repo = OrderRepository::new(db);
+    }
+  - |
+    fn build(http: HttpClient) {
+        let _client = CarrierClient::new(http, "https://example.com", "k".to_string());
+    }
+---
+id: arch-http-forbidden-imports
+valid:
+  - |
+    use engine::{AppResult, HttpClient};
+    use crate::services::UserService;
+  - |
+    use crate::{models::{stores}, services::UserService};
+  - |
+    use engine::web::{ApiResponse, Router, State};
+invalid:
+  - |
+    use crate::stores::UserStore;
+  - |
+    use crate::{a::{b}, stores::X};
+  - |
+    use crate::{models::User, clients::CarrierClient};
+  - |
+    use engine::{AppResult, MongoDb};
+  - |
+    use engine::{AppResult, db::doc};
+---
+id: arch-bootstrap-appcontext-only-services
+valid:
+  - |
+    pub struct AppContext {
+        pub users: UserService,
+        pub clients: ClientService,
+    }
+    engine::provide!(AppContext =>
+        users: UserService,
+        clients: ClientService,
+    );
+  - |
+    pub struct OtherContext {
+        pub store: UserStore,
+    }
+invalid:
+  - |
+    pub struct AppContext {
+        pub user_store: UserStore,
+    }
+  - |
+    pub struct AppContext {
+        pub db: Option<MongoDb>,
+    }
+  - |
+    pub struct AppContext {
+        pub http: HttpClient,
+    }
+  - |
+    engine::provide!(AppContext =>
+        carrier: CarrierClient,
+    );

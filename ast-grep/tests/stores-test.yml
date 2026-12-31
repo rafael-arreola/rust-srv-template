@@ -1,0 +1,102 @@
+id: stores-no-bson-or-collection-in-pub
+valid:
+  - |
+    pub struct UserStore {
+        col: Collection<User>,
+    }
+    impl UserStore {
+        pub fn new(db: &MongoDb) -> Self {
+            Self { col: db.collection("users") }
+        }
+        pub(crate) fn raw_col(&self) -> &Collection<User> {
+            &self.col
+        }
+        pub fn build_filter(&self) -> AppResult<()> {
+            let _doc: Document = doc! {};
+            Ok(())
+        }
+    }
+invalid:
+  - |
+    pub struct UserStore {
+        pub col: Collection<User>,
+    }
+  - |
+    impl UserStore {
+        pub async fn find_raw(&self, filter: Document) -> AppResult<Option<Bson>> {
+            todo!()
+        }
+    }
+  - |
+    impl UserStore {
+        pub fn database(&self) -> &Database {
+            todo!()
+        }
+    }
+  - |
+    impl UserStore {
+        pub fn client(&self) -> &Client {
+            todo!()
+        }
+    }
+---
+id: stores-index-model-requires-options
+valid:
+  - |
+    let index = IndexModel::builder()
+        .keys(doc! { "email": 1 })
+        .options(IndexOptions::builder().name("users_email_idx".to_string()).build())
+        .build();
+  - |
+    let index = engine::db::named_index("users_email_idx", doc! { "email": 1 }, true);
+invalid:
+  - |
+    let index = IndexModel::builder()
+        .keys(doc! { "email": 1 })
+        .build();
+---
+id: stores-index-options-requires-name
+valid:
+  - |
+    let opts = IndexOptions::builder()
+        .unique(true)
+        .name("users_email_unique_idx".to_string())
+        .build();
+  - |
+    let index = IndexModel::builder()
+        .keys(doc! { "email": 1 })
+        .options(
+            IndexOptions::builder()
+                .unique(true)
+                .name("users_email_unique_idx".to_string())
+                .build(),
+        )
+        .build();
+invalid:
+  - |
+    let opts = IndexOptions::builder()
+        .unique(true)
+        .build();
+  - |
+    let index = IndexModel::builder()
+        .keys(doc! { "email": 1 })
+        .options(IndexOptions::builder().unique(true).build())
+        .build();
+---
+id: stores-doc-id-raw-string
+valid:
+  - |
+    let q = doc! { "_id": id, "deleted_at": null };
+  - |
+    let u = doc! { "$set": { "updated_at": now } };
+  - |
+    let q = doc! { "email": email.as_str() };
+invalid:
+  - |
+    let q = doc! { "_id": id.as_str() };
+  - |
+    let q = doc! { "_id": id.to_string(), "deleted_at": null };
+  - |
+    let q = doc! { "_id": id.to_hex() };
+  - |
+    let q = doc! { "created_at": dt.to_string() };

@@ -1,0 +1,447 @@
+id: arch-models-forbidden-imports
+language: Rust
+severity: error
+files:
+  - "service/src/models/**/*.rs"
+rule:
+  any:
+    - any:
+        - kind: scoped_identifier
+        - kind: scoped_type_identifier
+      all:
+        - has:
+            field: path
+            kind: crate
+        - has:
+            field: name
+            regex: '^(stores|clients|services|http|app|bootstrap|routes)$'
+    - any:
+        - kind: scoped_identifier
+        - kind: scoped_type_identifier
+      all:
+        - has:
+            field: path
+            regex: '^(::)?engine$'
+        - has:
+            field: name
+            regex: '^(db|web|MongoDb|HttpClient|ServerLauncher)$'
+    - any:
+        - kind: identifier
+          regex: '^(stores|clients|services|http|app|bootstrap|routes)$'
+        - kind: scoped_identifier
+          regex: '^(stores|clients|services|http|app|bootstrap|routes)::'
+        - kind: scoped_use_list
+          has:
+            field: path
+            regex: '^(stores|clients|services|http|app|bootstrap|routes)(::|$)'
+        - kind: use_as_clause
+          has:
+            field: path
+            regex: '^(stores|clients|services|http|app|bootstrap|routes)(::|$)'
+        - kind: use_wildcard
+          regex: '^(stores|clients|services|http|app|bootstrap|routes)(::|$)'
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has:
+            field: path
+            kind: crate
+    - any:
+        - kind: identifier
+          regex: '^(db|web|MongoDb|HttpClient|ServerLauncher)$'
+        - kind: scoped_identifier
+          regex: '^(db|web)::'
+        - kind: scoped_use_list
+          has:
+            field: path
+            regex: '^(db|web)(::|$)'
+        - kind: use_as_clause
+          has:
+            field: path
+            regex: '^(db|web|MongoDb|HttpClient|ServerLauncher)(::|$)'
+        - kind: use_wildcard
+          regex: '^(db|web)(::|$)'
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has:
+            field: path
+            regex: '^(::)?engine$'
+    - kind: use_declaration
+      regex: '^use\s+(::)?validator\b'
+    - any:
+        - kind: scoped_identifier
+        - kind: scoped_type_identifier
+      regex: '^(::)?validator::'
+    - kind: attribute_item
+      regex: '^#\[validate\('
+    - kind: attribute_item
+      regex: 'derive\([^)]*\bValidate\b'
+message: "models/ no puede importar capas superiores, infraestructura de engine ni validator."
+note: "Mantén service/src/models/ puro: usa solo serde, time y tipos puros de engine (UtcDateTime, AppError, AppResult, define_id!). Mueve validaciones sintácticas (*Request/*Query con validator) a service/src/http/."
+---
+id: arch-stores-forbidden-imports
+language: Rust
+severity: error
+files:
+  - "service/src/stores/**/*.rs"
+rule:
+  any:
+    - any:
+        - kind: scoped_identifier
+        - kind: scoped_type_identifier
+      all:
+        - has:
+            field: path
+            kind: crate
+        - has:
+            field: name
+            regex: '^(services|clients|http|app|bootstrap|routes)$'
+    - any:
+        - kind: scoped_identifier
+        - kind: scoped_type_identifier
+      all:
+        - has:
+            field: path
+            regex: '^(::)?engine$'
+        - has:
+            field: name
+            regex: '^web$'
+    - any:
+        - kind: identifier
+          regex: '^(services|clients|http|app|bootstrap|routes)$'
+        - kind: scoped_identifier
+          regex: '^(services|clients|http|app|bootstrap|routes)::'
+        - kind: scoped_use_list
+          has:
+            field: path
+            regex: '^(services|clients|http|app|bootstrap|routes)(::|$)'
+        - kind: use_as_clause
+          has:
+            field: path
+            regex: '^(services|clients|http|app|bootstrap|routes)(::|$)'
+        - kind: use_wildcard
+          regex: '^(services|clients|http|app|bootstrap|routes)(::|$)'
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has:
+            field: path
+            kind: crate
+    - any:
+        - kind: identifier
+          regex: '^web$'
+        - kind: scoped_identifier
+          regex: '^web::'
+        - kind: scoped_use_list
+          has:
+            field: path
+            regex: '^web(::|$)'
+        - kind: use_as_clause
+          has:
+            field: path
+            regex: '^web(::|$)'
+        - kind: use_wildcard
+          regex: '^web(::|$)'
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has:
+            field: path
+            regex: '^(::)?engine$'
+message: "stores/ no puede importar services/, clients/, http/, app, bootstrap, routes ni engine::web."
+note: "Limita service/src/stores/ a crate::models::*, MongoDb, engine::db y utilidades pub(crate) de stores/mod.rs. Orquesta cruces entre stores o clientes externos desde service/src/services/."
+---
+id: arch-clients-forbidden-imports
+language: Rust
+severity: error
+files:
+  - "service/src/clients/**/*.rs"
+rule:
+  any:
+    - any:
+        - kind: scoped_identifier
+        - kind: scoped_type_identifier
+      all:
+        - has:
+            field: path
+            kind: crate
+        - has:
+            field: name
+            regex: '^(stores|services|http|app|bootstrap|routes)$'
+    - any:
+        - kind: scoped_identifier
+        - kind: scoped_type_identifier
+      all:
+        - has:
+            field: path
+            regex: '^(::)?engine$'
+        - has:
+            field: name
+            regex: '^(db|web|MongoDb)$'
+    - any:
+        - kind: identifier
+          regex: '^(stores|services|http|app|bootstrap|routes)$'
+        - kind: scoped_identifier
+          regex: '^(stores|services|http|app|bootstrap|routes)::'
+        - kind: scoped_use_list
+          has:
+            field: path
+            regex: '^(stores|services|http|app|bootstrap|routes)(::|$)'
+        - kind: use_as_clause
+          has:
+            field: path
+            regex: '^(stores|services|http|app|bootstrap|routes)(::|$)'
+        - kind: use_wildcard
+          regex: '^(stores|services|http|app|bootstrap|routes)(::|$)'
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has:
+            field: path
+            kind: crate
+    - any:
+        - kind: identifier
+          regex: '^(db|web|MongoDb)$'
+        - kind: scoped_identifier
+          regex: '^(db|web)::'
+        - kind: scoped_use_list
+          has:
+            field: path
+            regex: '^(db|web)(::|$)'
+        - kind: use_as_clause
+          has:
+            field: path
+            regex: '^(db|web|MongoDb)(::|$)'
+        - kind: use_wildcard
+          regex: '^(db|web)(::|$)'
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has:
+            field: path
+            regex: '^(::)?engine$'
+message: "clients/ no puede importar stores/, services/, http/, app, bootstrap, routes ni engine::{db,web}."
+note: "Encapsula cada proveedor externo en service/src/clients/ usando solo crate::models::*, HttpClient (o su SDK oficial) y engine::net::map_client_error. Orquesta llamadas con stores desde service/src/services/."
+---
+id: arch-services-forbidden-imports
+language: Rust
+severity: error
+files:
+  - "service/src/services/**/*.rs"
+rule:
+  any:
+    - any:
+        - kind: scoped_identifier
+        - kind: scoped_type_identifier
+      all:
+        - has:
+            field: path
+            kind: crate
+        - has:
+            field: name
+            regex: '^(http|app|bootstrap|routes)$'
+    - any:
+        - kind: scoped_identifier
+        - kind: scoped_type_identifier
+      all:
+        - has:
+            field: path
+            regex: '^(::)?engine$'
+        - has:
+            field: name
+            regex: '^(web|db|MongoDb|ServerLauncher)$'
+    - any:
+        - kind: identifier
+          regex: '^(http|app|bootstrap|routes)$'
+        - kind: scoped_identifier
+          regex: '^(http|app|bootstrap|routes)::'
+        - kind: scoped_use_list
+          has:
+            field: path
+            regex: '^(http|app|bootstrap|routes)(::|$)'
+        - kind: use_as_clause
+          has:
+            field: path
+            regex: '^(http|app|bootstrap|routes)(::|$)'
+        - kind: use_wildcard
+          regex: '^(http|app|bootstrap|routes)(::|$)'
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has:
+            field: path
+            kind: crate
+    - any:
+        - kind: identifier
+          regex: '^(web|db|MongoDb|ServerLauncher)$'
+        - kind: scoped_identifier
+          regex: '^(web|db)::'
+        - kind: scoped_use_list
+          has:
+            field: path
+            regex: '^(web|db)(::|$)'
+        - kind: use_as_clause
+          has:
+            field: path
+            regex: '^(web|db|MongoDb|ServerLauncher)(::|$)'
+        - kind: use_wildcard
+          regex: '^(web|db)(::|$)'
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has:
+            field: path
+            regex: '^(::)?engine$'
+    - kind: type_identifier
+      regex: '^(PaginationQuery|ApiResponse|ValidatedBody|ValidatedQuery|PathParam)$'
+    - kind: type_identifier
+      regex: '(Resource|Dto)$'
+message: "services/ no puede importar http/, app, bootstrap, routes, engine::{web,db} ni usar tipos HTTP (*Resource, *Dto, extractores)."
+note: "Define structs de comando o resultado propios dentro del módulo de service/src/services/ y mantén la traducción HTTP en service/src/http/."
+---
+id: arch-services-no-direct-instantiation
+language: Rust
+severity: error
+files:
+  - "service/src/services/**/*.rs"
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: scoped_identifier
+    all:
+      - has:
+          field: path
+          regex: '(Store|Repository|Client)$'
+      - has:
+          field: name
+          regex: '^new$'
+message: "services/ no puede instanciar *Store, *Repository ni *Client directamente con ::new(...)."
+note: "Recibe los almacenes y clientes como parámetros en <Nombre>Service::new(...) e instáncialos exclusivamente en el ensamblaje (service/src/app.rs)."
+---
+id: arch-http-forbidden-imports
+language: Rust
+severity: error
+files:
+  - "service/src/http/**/*.rs"
+rule:
+  any:
+    - any:
+        - kind: scoped_identifier
+        - kind: scoped_type_identifier
+      all:
+        - has:
+            field: path
+            kind: crate
+        - has:
+            field: name
+            regex: '^(stores|clients)$'
+    - any:
+        - kind: scoped_identifier
+        - kind: scoped_type_identifier
+      all:
+        - has:
+            field: path
+            regex: '^(::)?engine$'
+        - has:
+            field: name
+            regex: '^(db|MongoDb)$'
+    - any:
+        - kind: identifier
+          regex: '^(stores|clients)$'
+        - kind: scoped_identifier
+          regex: '^(stores|clients)::'
+        - kind: scoped_use_list
+          has:
+            field: path
+            regex: '^(stores|clients)(::|$)'
+        - kind: use_as_clause
+          has:
+            field: path
+            regex: '^(stores|clients)(::|$)'
+        - kind: use_wildcard
+          regex: '^(stores|clients)(::|$)'
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has:
+            field: path
+            kind: crate
+    - any:
+        - kind: identifier
+          regex: '^(db|MongoDb)$'
+        - kind: scoped_identifier
+          regex: '^db::'
+        - kind: scoped_use_list
+          has:
+            field: path
+            regex: '^db(::|$)'
+        - kind: use_as_clause
+          has:
+            field: path
+            regex: '^(db|MongoDb)(::|$)'
+        - kind: use_wildcard
+          regex: '^db(::|$)'
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has:
+            field: path
+            regex: '^(::)?engine$'
+message: "http/ no puede importar stores/, clients/, engine::db ni MongoDb."
+note: "Mantén los handlers delegando a State<*Service>. (HttpClient sí está permitido en http/auth.rs para inicializar JwksVerifier)."
+---
+id: arch-bootstrap-appcontext-only-services
+language: Rust
+severity: error
+files:
+  - "service/src/app.rs"
+  - "service/src/bootstrap.rs"
+rule:
+  any:
+    - kind: field_declaration
+      inside:
+        kind: struct_item
+        stopBy: end
+        has:
+          field: name
+          regex: '^AppContext$'
+      has:
+        field: type
+        any:
+          - kind: type_identifier
+            regex: '(Store|Repository|Client|MongoDb|HttpClient|Collection|JwksVerifier|TokenAuthProvider|AuthProvider)$'
+          - kind: scoped_type_identifier
+            has:
+              field: name
+              regex: '(Store|Repository|Client|MongoDb|HttpClient|Collection|JwksVerifier|TokenAuthProvider|AuthProvider)$'
+          - has:
+              stopBy: end
+              any:
+                - kind: type_identifier
+                  regex: '(Store|Repository|Client|MongoDb|HttpClient|Collection|JwksVerifier|TokenAuthProvider|AuthProvider)$'
+                - kind: scoped_type_identifier
+                  has:
+                    field: name
+                    regex: '(Store|Repository|Client|MongoDb|HttpClient|Collection|JwksVerifier|TokenAuthProvider|AuthProvider)$'
+    - kind: macro_invocation
+      all:
+        - has:
+            field: macro
+            regex: '^(engine::)?provide$'
+        - has:
+            kind: token_tree
+            regex: ':\s*[A-Za-z0-9_:<>]*(Store|Repository|Client|MongoDb|HttpClient|Collection|JwksVerifier|TokenAuthProvider|AuthProvider)\b'
+message: "AppContext y engine::provide! solo deben exponer *Service hacia HTTP."
+note: "No almacenes ni expongas stores, repositorios, clientes, MongoDb, HttpClient ni proveedores de auth en AppContext. Inyéctalos dentro de *Service o inicializa auth al construir las rutas."

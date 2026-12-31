@@ -1,31 +1,35 @@
 use std::time::{Duration, Instant};
 
 use axum::{
-    Router,
     body::Body,
     extract::{Request, State},
     http::HeaderMap,
-    middleware::{self, Next},
-    response::{IntoResponse, Response},
-    routing::MethodRouter,
+    middleware::Next,
+    response::IntoResponse,
 };
-use opentelemetry::Context as OtelContext;
-use opentelemetry::propagation::Extractor;
-use opentelemetry::trace::{
-    FutureExt as OtelFutureExt, SpanContext, SpanId, TraceContextExt, TraceFlags, TraceId,
-    TraceState,
+#[cfg(feature = "gcp-trace")]
+use opentelemetry::{
+    Context as OtelContext,
+    propagation::Extractor,
+    trace::{
+        FutureExt as OtelFutureExt, SpanContext, SpanId, TraceContextExt, TraceFlags, TraceId,
+        TraceState,
+    },
 };
 use tracing::Instrument;
+#[cfg(feature = "gcp-trace")]
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use crate::error::AppError;
+use crate::telemetry::{TraceContext, generate_span_id, generate_trace_id, scope_trace};
 
 /// Abre el span `http.request`, propaga contexto remoto (W3C `traceparent` o GCP
 /// `x-cloud-trace-context`) y emite access log con `http.status_code` y `latency_ms` salvo en `/healthz`.
-pub async fn trace_context(req: Request<Body>, next: Next) -> axum::http::Response<Body> {
+pub(super) async fn trace_context(req: Request<Body>, next: Next) -> axum::http::Response<Body> {
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     let started = Instant::now();
+    let fallback_trace = extract_or_generate_trace(req.headers());
 
     let span = tracing::info_span!(
         "http.request",
@@ -33,31 +37,60 @@ pub async fn trace_context(req: Request<Body>, next: Next) -> axum::http::Respon
         http.target = %path,
     );
 
-    if let Some(remote_context) = extract_remote_context(req.headers())
-        && let Err(e) = span.set_parent(remote_context)
-    {
-        tracing::debug!("Failed to attach remote trace context: {e}");
-    }
+    #[cfg(feature = "gcp-trace")]
+    let response = {
+        if let Some(remote_context) = extract_remote_context(req.headers())
+            && let Err(e) = span.set_parent(remote_context)
+        {
+            tracing::debug!("Failed to attach remote trace context: {e}");
+        }
 
-    let otel_context = span.context();
-    let response = next.run(req).with_context(otel_context).instrument(span).await;
+        let otel_context = span.context();
+        scope_trace(
+            fallback_trace,
+            async move {
+                let response = next.run(req).await;
+                log_request_completed(&method, &path, response.status().as_u16(), started);
+                response
+            }
+            .with_context(otel_context),
+        )
+        .instrument(span)
+        .await
+    };
 
+    #[cfg(not(feature = "gcp-trace"))]
+    let response = scope_trace(fallback_trace, async move {
+        let response = next.run(req).await;
+        log_request_completed(&method, &path, response.status().as_u16(), started);
+        response
+    })
+    .instrument(span)
+    .await;
+
+    response
+}
+
+fn log_request_completed(
+    method: &axum::http::Method,
+    path: &str,
+    status_code: u16,
+    started: Instant,
+) {
     if path != "/healthz" {
         let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         tracing::info!(
             http.method = %method,
             http.target = %path,
-            http.status_code = response.status().as_u16(),
+            http.status_code = status_code,
             latency_ms,
             "HTTP request completed"
         );
     }
-
-    response
 }
 
 /// Corta la petición con `504 TIMEOUT` cuando supera el presupuesto `budget`.
-pub async fn request_timeout(
+pub(super) async fn request_timeout(
     State(budget): State<Duration>,
     req: Request<Body>,
     next: Next,
@@ -72,59 +105,71 @@ pub async fn request_timeout(
     }
 }
 
-/// Middleware genérico que extrae una cabecera HTTP obligatoria, la parsea en `T` e inyecta el
-/// valor tipado en las extensiones de la petición para extraerlo con `Extension<T>`.
-pub async fn require_header<T>(
-    State(header_name): State<&'static str>,
-    mut req: Request,
-    next: Next,
-) -> Result<Response, AppError>
-where
-    T: Clone + Send + Sync + 'static + for<'a> TryFrom<&'a str, Error = AppError>,
-{
-    let raw = req
-        .headers()
-        .get(header_name)
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| {
-            AppError::invalid(header_name, format!("missing required '{header_name}' header"))
-        })?;
-
-    let parsed = T::try_from(raw)?;
-    req.extensions_mut().insert(parsed);
-    Ok(next.run(req).await)
+fn is_valid_nonzero_hex(value: &str, expected_len: usize) -> bool {
+    value.len() == expected_len
+        && value.bytes().all(|b| b.is_ascii_hexdigit())
+        && value.bytes().any(|b| b != b'0')
 }
 
-/// Extensión fluida para exigir e inyectar una cabecera tipada en `Extension<T>` sobre un router o ruta.
-pub trait HeaderContextExt: Sized {
-    /// Exige la cabecera `header_name`, la convierte con `TryFrom<&str>` e inyecta `T` en `Extension<T>`.
-    fn require_header<T>(self, header_name: &'static str) -> Self
-    where
-        T: Clone + Send + Sync + 'static + for<'a> TryFrom<&'a str, Error = AppError>;
-}
-
-impl<S: Clone + Send + Sync + 'static> HeaderContextExt for Router<S> {
-    fn require_header<T>(self, header_name: &'static str) -> Self
-    where
-        T: Clone + Send + Sync + 'static + for<'a> TryFrom<&'a str, Error = AppError>,
-    {
-        self.route_layer(middleware::from_fn_with_state(header_name, require_header::<T>))
+fn parse_traceparent(headers: &HeaderMap) -> Option<TraceContext> {
+    let raw = headers.get("traceparent")?.to_str().ok()?.trim();
+    let mut parts = raw.split('-');
+    let version = parts.next()?;
+    let trace_id = parts.next()?;
+    let parent_id = parts.next()?;
+    let flags = parts.next()?;
+    if parts.next().is_some() {
+        return None;
     }
-}
-
-impl<S: Clone + Send + Sync + 'static> HeaderContextExt for MethodRouter<S> {
-    fn require_header<T>(self, header_name: &'static str) -> Self
-    where
-        T: Clone + Send + Sync + 'static + for<'a> TryFrom<&'a str, Error = AppError>,
+    if version.len() != 2
+        || !version.bytes().all(|b| b.is_ascii_hexdigit())
+        || version.eq_ignore_ascii_case("ff")
     {
-        self.route_layer(middleware::from_fn_with_state(header_name, require_header::<T>))
+        return None;
     }
+    if !is_valid_nonzero_hex(trace_id, 32) || !is_valid_nonzero_hex(parent_id, 16) {
+        return None;
+    }
+    if flags.len() != 2 {
+        return None;
+    }
+    let flags_byte = u8::from_str_radix(flags, 16).ok()?;
+    Some(TraceContext {
+        trace_id: trace_id.to_ascii_lowercase(),
+        span_id: generate_span_id(),
+        sampled: (flags_byte & 0x01) != 0,
+    })
 }
 
+fn parse_cloud_trace_header(headers: &HeaderMap) -> Option<TraceContext> {
+    let raw = headers.get("x-cloud-trace-context")?.to_str().ok()?.trim();
+    let (trace_id, rest) = raw.split_once('/')?;
+    if !is_valid_nonzero_hex(trace_id, 32) {
+        return None;
+    }
+    let mut options = rest.split(';');
+    let span_id_decimal: u64 = options.next()?.parse().ok()?;
+    if span_id_decimal == 0 {
+        return None;
+    }
+    let sampled = options.any(|opt| opt.trim() == "o=1");
+    Some(TraceContext {
+        trace_id: trace_id.to_ascii_lowercase(),
+        span_id: format!("{span_id_decimal:016x}"),
+        sampled,
+    })
+}
+
+fn extract_or_generate_trace(headers: &HeaderMap) -> TraceContext {
+    parse_traceparent(headers).or_else(|| parse_cloud_trace_header(headers)).unwrap_or_else(|| {
+        TraceContext { trace_id: generate_trace_id(), span_id: generate_span_id(), sampled: false }
+    })
+}
+
+#[cfg(feature = "gcp-trace")]
 struct HeaderExtractor<'a>(&'a HeaderMap);
 
+#[cfg(feature = "gcp-trace")]
 impl Extractor for HeaderExtractor<'_> {
     fn get(&self, key: &str) -> Option<&str> {
         self.0.get(key).and_then(|value| value.to_str().ok())
@@ -135,6 +180,7 @@ impl Extractor for HeaderExtractor<'_> {
     }
 }
 
+#[cfg(feature = "gcp-trace")]
 fn extract_remote_context(headers: &HeaderMap) -> Option<OtelContext> {
     let context = opentelemetry::global::get_text_map_propagator(|propagator| {
         propagator.extract(&HeaderExtractor(headers))
@@ -147,6 +193,7 @@ fn extract_remote_context(headers: &HeaderMap) -> Option<OtelContext> {
     parse_cloud_trace_context(headers)
 }
 
+#[cfg(feature = "gcp-trace")]
 fn parse_cloud_trace_context(headers: &HeaderMap) -> Option<OtelContext> {
     let value = headers.get("x-cloud-trace-context")?.to_str().ok()?;
 
@@ -171,55 +218,4 @@ fn parse_cloud_trace_context(headers: &HeaderMap) -> Option<OtelContext> {
     );
 
     Some(OtelContext::new().with_remote_span_context(span_context))
-}
-
-#[cfg(test)]
-mod tests {
-    use axum::body::{Body, to_bytes};
-    use axum::http::{Request, StatusCode};
-    use axum::routing::get;
-    use axum::{Extension, Router};
-    use tower::ServiceExt;
-
-    use super::HeaderContextExt;
-    use crate::error::AppError;
-
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    struct TestCountry(String);
-
-    impl TryFrom<&str> for TestCountry {
-        type Error = AppError;
-        fn try_from(value: &str) -> Result<Self, Self::Error> {
-            match value {
-                "MX" | "CL" => Ok(Self(value.to_string())),
-                _ => Err(AppError::invalid("x-country", "unsupported country")),
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn require_header_injects_typed_value_into_extensions_and_rejects_missing() {
-        let app = Router::new()
-            .route(
-                "/scoped",
-                get(|Extension(country): Extension<TestCountry>| async move { country.0 }),
-            )
-            .require_header::<TestCountry>("x-country");
-
-        let ok = app
-            .clone()
-            .oneshot(
-                Request::get("/scoped").header("x-country", "MX").body(Body::empty()).expect("req"),
-            )
-            .await
-            .expect("res");
-        assert_eq!(ok.status(), StatusCode::OK);
-        assert_eq!(to_bytes(ok.into_body(), usize::MAX).await.expect("b").as_ref(), b"MX");
-
-        let missing = app
-            .oneshot(Request::get("/scoped").body(Body::empty()).expect("req"))
-            .await
-            .expect("res");
-        assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
-    }
 }

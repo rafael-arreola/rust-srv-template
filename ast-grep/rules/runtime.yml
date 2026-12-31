@@ -1,0 +1,259 @@
+id: runtime-no-tokio-spawn
+language: Rust
+severity: error
+files:
+  - "service/src/**/*.rs"
+rule:
+  not:
+    matches: in-test-context
+  any:
+    - kind: scoped_identifier
+      regex: '^(::)?tokio::(task::)?spawn\b'
+    - kind: scoped_identifier
+      all:
+        - has:
+            field: path
+            regex: '^(::)?tokio$'
+        - has:
+            field: name
+            regex: '^spawn$'
+    - kind: scoped_identifier
+      all:
+        - has:
+            field: path
+            kind: scoped_identifier
+            regex: '^(::)?tokio::task$'
+        - has:
+            field: name
+            regex: '^spawn$'
+    - any:
+        - kind: identifier
+          regex: '^spawn$'
+        - kind: scoped_identifier
+          regex: '^task::spawn$'
+        - kind: use_as_clause
+          has:
+            field: path
+            regex: '^(task::)?spawn$'
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has:
+            field: path
+            regex: '^(::)?tokio$'
+    - any:
+        - kind: identifier
+          regex: '^spawn$'
+        - kind: use_as_clause
+          has:
+            field: path
+            regex: '^spawn$'
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has:
+            field: path
+            regex: '^task$'
+          inside:
+            kind: use_list
+            inside:
+              kind: scoped_use_list
+              has:
+                field: path
+                regex: '^(::)?tokio$'
+    - any:
+        - kind: identifier
+          regex: '^spawn$'
+        - kind: use_as_clause
+          has:
+            field: path
+            regex: '^spawn$'
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has:
+            field: path
+            kind: scoped_identifier
+            regex: '^(::)?tokio::task$'
+message: "service/src/ no puede usar tokio::spawn ni tokio::task::spawn."
+note: "Cloud Run congela la CPU al responder el request HTTP. Usa tokio::try_join! o futures::stream::iter(...).buffered(n)/.try_buffered(n) inline, o delega trabajo diferido a una cola externa que invoque rutas protegidas con .with_task_auth(secret)."
+---
+id: runtime-no-std-env
+language: Rust
+severity: error
+files:
+  - "service/src/**/*.rs"
+rule:
+  not:
+    matches: in-test-context
+  any:
+    - kind: scoped_identifier
+      regex: '^(::)?std::env::(var|var_os|vars|vars_os)$'
+    - kind: scoped_identifier
+      all:
+        - has:
+            field: path
+            regex: '^(::)?std$'
+        - has:
+            field: name
+            regex: '^env$'
+    - any:
+        - kind: identifier
+          regex: '^env$'
+        - kind: scoped_identifier
+          regex: '^env::'
+        - kind: scoped_use_list
+          has:
+            field: path
+            regex: '^env(::|$)'
+        - kind: use_as_clause
+          has:
+            field: path
+            regex: '^env(::|$)'
+        - kind: use_wildcard
+          regex: '^env(::|$)'
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has:
+            field: path
+            regex: '^(::)?std$'
+    - any:
+        - kind: identifier
+          regex: '^(var|var_os|vars|vars_os)$'
+        - kind: use_as_clause
+          has:
+            field: path
+            regex: '^(var|var_os|vars|vars_os)$'
+      inside:
+        kind: use_list
+        inside:
+          kind: scoped_use_list
+          has:
+            field: path
+            kind: scoped_identifier
+            regex: '^(::)?std::env$'
+message: "No se permite leer variables de entorno con std::env en service/src/."
+note: "Declara y valida todas las variables en service/src/envs.rs con Env::load() usando engine::env::{load_dotenv, required, or, optional} y pasa &env explícitamente desde service/src/main.rs."
+---
+id: runtime-no-lint-suppression
+language: Rust
+severity: error
+files:
+  - "service/src/**/*.rs"
+ignores:
+  - "service/src/models/**/*.rs"
+rule:
+  any:
+    - kind: inner_attribute_item
+    - kind: attribute_item
+  has:
+    kind: attribute
+    all:
+      - has:
+          field: arguments
+          kind: token_tree
+      - has:
+          kind: identifier
+          regex: '^(allow|expect)$'
+message: "No se permiten atributos #[allow(...)] / #[expect(...)] ni sus variantes #![...] fuera de models/."
+note: "Corrige la causa raíz que dispara el lint del compilador o Clippy en lugar de silenciarlo. Solo #[allow(clippy::too_many_arguments)] está permitido sobre constructores en service/src/models/."
+---
+id: models-only-too-many-arguments-allow
+language: Rust
+severity: error
+files:
+  - "service/src/models/**/*.rs"
+rule:
+  any:
+    - kind: inner_attribute_item
+      has:
+        kind: attribute
+        all:
+          - has:
+              field: arguments
+              kind: token_tree
+          - has:
+              kind: identifier
+              regex: '^(allow|expect)$'
+    - kind: attribute_item
+      has:
+        kind: attribute
+        all:
+          - has:
+              field: arguments
+              kind: token_tree
+          - has:
+              kind: identifier
+              regex: '^(allow|expect)$'
+      not:
+        all:
+          - regex: '^#\[allow\(clippy::too_many_arguments\)\]$'
+          - precedes:
+              kind: function_item
+              stopBy:
+                not:
+                  any:
+                    - kind: attribute_item
+                    - kind: line_comment
+                    - kind: block_comment
+message: "En models/ solo se permite #[allow(clippy::too_many_arguments)] sobre funciones constructoras."
+note: "Elimina cualquier otro #[allow]/#[expect] o variante #![...] y corrige la causa raíz del lint."
+---
+id: runtime-no-debug-on-secrets
+language: Rust
+severity: error
+files:
+  - "service/src/**/*.rs"
+rule:
+  kind: struct_item
+  all:
+    - follows:
+        kind: attribute_item
+        regex: 'derive\([^)]*\bDebug\b'
+        stopBy:
+          not:
+            any:
+              - kind: attribute_item
+              - kind: line_comment
+              - kind: block_comment
+    - has:
+        field: body
+        kind: field_declaration_list
+        has:
+          kind: field_declaration
+          has:
+            field: name
+            regex: '(^|_)(secret|api_key|password|passwd|private_key|mongo_url|redis_url|access_token|refresh_token|auth_token|bearer_token|client_secret|signing_key|webhook_secret)(_|$)'
+message: "No derives Debug automáticamente en structs que contienen secretos o credenciales."
+note: "Elimina Debug de #[derive(...)] e implementa fmt::Debug manualmente redactando u omitiendo los campos sensibles (como hace service/src/envs.rs)."
+---
+id: obs-async-fn-instrument
+language: Rust
+severity: error
+files:
+  - "service/src/services/**/*.rs"
+  - "service/src/clients/**/*.rs"
+rule:
+  kind: function_item
+  has:
+    kind: function_modifiers
+    regex: '\basync\b'
+  not:
+    any:
+      - matches: in-test-context
+      - follows:
+          kind: attribute_item
+          regex: 'tracing::instrument\([^)]*\bskip_all\b'
+          stopBy:
+            not:
+              any:
+                - kind: attribute_item
+                - kind: line_comment
+                - kind: block_comment
+message: "Toda función async en services/ o clients/ debe anotarse con #[tracing::instrument(skip_all)]."
+note: "Añade #[tracing::instrument(skip_all)] (o fields(...) con identificadores seguros, nunca PII ni secretos) para trazar los límites de negocio e I/O externo."

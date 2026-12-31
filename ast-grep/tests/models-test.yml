@@ -1,0 +1,135 @@
+id: models-no-skip-serializing
+valid:
+  - |
+    #[derive(Serialize, Deserialize)]
+    pub struct User {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub deleted_at: Option<UtcDateTime>,
+    }
+invalid:
+  - |
+    #[derive(Serialize, Deserialize)]
+    pub struct User {
+        #[serde(skip_serializing)]
+        pub password_hash: String,
+    }
+  - |
+    #[derive(Serialize, Deserialize)]
+    pub struct User {
+        #[serde(default, skip_serializing)]
+        pub secret: String,
+    }
+---
+id: models-option-serde-attrs
+valid:
+  - |
+    #[derive(Debug, Serialize, Deserialize)]
+    pub struct User {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub deleted_at: Option<UtcDateTime>,
+    }
+  - |
+    #[derive(Debug, Serialize, Deserialize)]
+    pub struct User {
+        #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub nickname: Option<String>,
+    }
+  - |
+    #[derive(Debug, Serialize, Deserialize)]
+    #[serde(default)]
+    pub struct Settings {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub theme: Option<String>,
+    }
+  - |
+    #[derive(Debug, Clone)]
+    pub struct NonSerde {
+        pub note: Option<String>,
+    }
+invalid:
+  - |
+    #[derive(Debug, Serialize, Deserialize)]
+    pub struct User {
+        pub nickname: Option<String>,
+    }
+  - |
+    #[derive(Debug, Serialize, Deserialize)]
+    pub struct User {
+        #[serde(default)]
+        pub nickname: Option<String>,
+    }
+  - |
+    #[derive(Debug, Serialize, Deserialize)]
+    pub struct User {
+        #[serde(rename = "default", skip_serializing_if = "Option::is_none")]
+        pub nickname: Option<String>,
+    }
+---
+id: models-no-clock-now
+valid:
+  - |
+    impl User {
+        pub fn new(name: String, now: UtcDateTime) -> Self {
+            Self { name, created_at: now }
+        }
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn creates_with_now() {
+            let _ = UtcDateTime::now();
+        }
+    }
+invalid:
+  - |
+    impl User {
+        pub fn new(name: String) -> Self {
+            Self { name, created_at: UtcDateTime::now() }
+        }
+    }
+  - |
+    fn stamp() {
+        let _ = OffsetDateTime::now_utc();
+    }
+  - |
+    fn stamp() {
+        let _ = std::time::SystemTime::now();
+    }
+---
+id: models-entity-id-rename
+valid:
+  - |
+    #[derive(Serialize, Deserialize)]
+    pub struct User {
+        #[serde(rename = "_id")]
+        pub id: UserId,
+    }
+  - |
+    #[derive(Serialize, Deserialize)]
+    pub struct RawDoc {
+        #[serde(rename = "_id")]
+        pub id: ObjectId,
+    }
+  - |
+    #[derive(Serialize, Deserialize)]
+    pub struct Tag {
+        pub id: String,
+    }
+invalid:
+  - |
+    #[derive(Serialize, Deserialize)]
+    pub struct User {
+        pub id: UserId,
+    }
+  - |
+    #[derive(Serialize, Deserialize)]
+    pub struct RawDoc {
+        pub id: ObjectId,
+    }
+  - |
+    #[derive(Serialize, Deserialize)]
+    pub struct ScopedDoc {
+        pub id: engine::ObjectId,
+    }

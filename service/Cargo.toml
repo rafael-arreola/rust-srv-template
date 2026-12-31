@@ -4,17 +4,12 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-# `auth` y `mongo` vienen activos por defecto; activa `redis`, `uuid` o `multipart` solo si los usas
+# `mongo` viene activo por defecto; activa `auth` o `gcp-trace` solo si los usas
 engine = { version = "0.1.0", path = "../engine" }
-futures.workspace = true
 serde.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 validator.workspace = true
-
-[dev-dependencies]
-engine = { version = "0.1.0", path = "../engine", features = ["testing"] }
-serde_json.workspace = true
 
 [lints]
 workspace = true

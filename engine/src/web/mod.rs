@@ -1,9 +1,7 @@
-#[cfg(feature = "auth")]
-pub mod auth;
-pub mod extractors;
-pub mod layers;
-pub mod response;
-pub mod server;
+mod extractors;
+mod layers;
+mod response;
+mod server;
 
 pub use axum::{
     Extension, Router,
@@ -15,20 +13,9 @@ pub use axum::{
     routing::{delete, get, patch, post, put},
 };
 
-#[cfg(feature = "auth")]
-pub use self::auth::{
-    Auth, AuthGuard, AuthProvider, JwksConfig, JwksVerifier, JwtAlgorithm, RequestParts,
-    RouterAuthExt, RouterGuardExt, TaskAuth, TokenAuthProvider,
-};
-#[cfg(feature = "multipart")]
-pub use self::extractors::{FieldData, TryFromMultipart, ValidatedMultipart};
-pub use self::extractors::{
-    PaginationQuery, PathParam, ValidatedBody, ValidatedBodyWithRaw, ValidatedQuery,
-};
-pub use self::layers::{HeaderContextExt, require_header};
-pub use self::response::{ApiResponse, FileResponse};
-pub use self::server::{ServerLauncher, method_not_allowed, not_found};
-pub use crate::stores::QueryResult;
+pub use self::extractors::{PaginationQuery, PathParam, ValidatedBody, ValidatedQuery};
+pub use self::response::ApiResponse;
+pub use self::server::ServerLauncher;
 
 /// Conecta los servicios del contenedor raíz (`AppContext`) con Axum `State<T>` para inyectarlos
 /// individualmente en los controladores HTTP sin escribir `impl FromRef` repetitivos.

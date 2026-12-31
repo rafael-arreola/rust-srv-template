@@ -1,37 +1,56 @@
-pub mod runtime;
-pub mod stores;
-pub mod types;
-#[macro_use]
+#[cfg(feature = "auth")]
+pub mod auth;
+#[cfg(feature = "mongo")]
+pub mod db;
+pub mod env;
+mod error;
+#[cfg(feature = "mongo")]
+mod id;
+pub mod net;
+mod telemetry;
+mod time;
 pub mod web;
 
-pub use axum;
-#[cfg(feature = "multipart")]
-pub use axum_typed_multipart;
-#[doc(hidden)]
-pub use serde as __serde;
+use serde::{Deserialize, Serialize};
 
-// Familias accesibles también como submódulos cortos (`engine::db`, `engine::env`, `engine::cast`...).
-pub use runtime::{env, telemetry};
-pub use stores::{db, net};
-pub use types::{cast, context, error, time};
-#[cfg(feature = "auth")]
-pub use web::auth;
-pub use web::{extractors, response};
-
-// Re-exports directos de uso cotidiano en `use engine::{...}`.
 pub use axum::http::StatusCode;
-pub use runtime::{ConfigError, Telemetry, TracerGuard};
 #[cfg(feature = "mongo")]
-pub use stores::MongoDb;
-#[cfg(feature = "redis")]
-pub use stores::RedisProvider;
-pub use stores::{HttpClient, QueryResult};
-#[cfg(feature = "uuid")]
-pub use types::Uuid;
-pub use types::{AppError, AppResult, Cast, DelegatedCredential, UtcDateTime};
+pub use db::MongoDb;
+pub use error::{AppError, AppResult};
 #[cfg(feature = "mongo")]
-pub use types::{FlexibleId, ObjectId};
+pub use mongodb::bson::oid::ObjectId;
+pub use net::HttpClient;
+pub use telemetry::{CloudLoggingFormat, Telemetry, TracerGuard};
+pub use time::UtcDateTime;
 pub use web::ServerLauncher;
+
+#[doc(hidden)]
+pub mod __private {
+    #[cfg(feature = "mongo")]
+    pub use crate::id::{deserialize_object_id, parse_object_id, serialize_object_id};
+    #[cfg(feature = "mongo")]
+    pub use mongodb::bson::{Bson, oid::ObjectId};
+    pub use serde;
+}
+
+/// Página de resultados devuelta por consultas paginadas junto al total coincidente.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct QueryResult<T> {
+    pub items: Vec<T>,
+    pub total: u64,
+}
+
+impl<T> QueryResult<T> {
+    /// Construye una página de resultados a partir de sus elementos y el conteo total.
+    pub fn new(items: Vec<T>, total: u64) -> Self {
+        Self { items, total }
+    }
+
+    /// Transforma cada elemento preservando el `total` de la consulta.
+    pub fn map<U>(self, f: impl FnMut(T) -> U) -> QueryResult<U> {
+        QueryResult { items: self.items.into_iter().map(f).collect(), total: self.total }
+    }
+}
 
 /// Ejecuta la rutina principal de un microservicio gestionando la salida
 /// y el volcado estructurado de errores fatales.

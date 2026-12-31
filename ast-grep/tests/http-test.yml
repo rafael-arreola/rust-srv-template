@@ -1,0 +1,106 @@
+id: http-auth-layer-before-guard
+valid:
+  - |
+    Router::new()
+        .route("/{id}", get(h).guard(RequireAdmin))
+        .with_bearer_auth(provider)
+  - |
+    Router::new()
+        .route("/{id}", get(h).require(|u: &Session| u.is_admin))
+        .with_relay_auth(provider)
+invalid:
+  - |
+    Router::new()
+        .route("/{id}", get(h))
+        .with_bearer_auth(provider)
+        .guard(RequireAdmin)
+  - |
+    Router::new()
+        .route("/{id}", get(h))
+        .with_relay_auth(provider)
+        .require(|u: &Session| u.is_admin)
+  - |
+    Router::new()
+        .route("/{id}", get(h))
+        .with_header_auth("x-api-key", provider)
+        .guard(RequireScope)
+  - |
+    Router::new()
+        .route("/{id}", get(h))
+        .with_task_auth("secret")
+        .guard(RequireTask)
+---
+id: http-no-flatten-on-query
+valid:
+  - |
+    #[derive(Deserialize, Validate)]
+    struct ListUsersQuery {
+        search: Option<String>,
+    }
+  - |
+    #[derive(Deserialize, Validate)]
+    struct CreateOrderRequest {
+        #[serde(flatten)]
+        extra: ExtraFields,
+    }
+invalid:
+  - |
+    #[derive(Deserialize, Validate)]
+    struct ListUsersQuery {
+        #[serde(flatten)]
+        pagination: PaginationQuery,
+    }
+  - |
+    #[derive(Deserialize, Validate)]
+    struct ListUsersQuery {
+        #[serde(flatten)]
+        extra: ExtraFilter,
+    }
+  - |
+    #[derive(Deserialize, Validate)]
+    struct SearchParams {
+        #[serde(flatten)]
+        page: PaginationQuery,
+    }
+---
+id: http-no-legacy-route-syntax
+valid:
+  - |
+    Router::new()
+        .route("/{id}", get(get_user))
+        .route("/files/{*path}", get(serve_file))
+  - |
+    let s = "http://localhost:3000/api";
+invalid:
+  - |
+    Router::new().route("/:id", get(get_user))
+  - |
+    Router::new().route("/files/*path", get(serve_file))
+  - |
+    Router::new().nest("/:tenant", sub_router())
+---
+id: http-resource-no-deserialize
+valid:
+  - |
+    #[derive(Debug, Clone, Serialize)]
+    struct UserResource {
+        id: UserId,
+        name: String,
+    }
+  - |
+    #[derive(Debug, Deserialize, Validate)]
+    struct CreateUserRequest {
+        name: String,
+    }
+invalid:
+  - |
+    #[derive(Debug, Serialize, Deserialize)]
+    struct UserResource {
+        id: UserId,
+    }
+  - |
+    #[derive(Debug, Serialize)]
+    #[derive(Deserialize)]
+    enum StatusResource {
+        Active,
+    }

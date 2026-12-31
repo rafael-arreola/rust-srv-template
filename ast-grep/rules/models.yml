@@ -1,0 +1,110 @@
+id: models-no-skip-serializing
+language: Rust
+severity: error
+files:
+  - "service/src/models/**/*.rs"
+rule:
+  kind: attribute_item
+  regex: 'serde\([^)]*\bskip_serializing\b'
+message: "models/ no puede usar #[serde(skip_serializing)] porque Collection<T> omitiría el campo al persistir en MongoDB."
+note: "Persiste el campo normalmente y ocúltalo en la respuesta HTTP mediante un *Resource (solo Serialize) en service/src/http/. Para campos Option<T> usa skip_serializing_if = \"Option::is_none\"."
+---
+id: models-option-serde-attrs
+language: Rust
+severity: error
+files:
+  - "service/src/models/**/*.rs"
+rule:
+  kind: field_declaration
+  inside:
+    matches: is-serde-struct
+    stopBy: end
+  has:
+    field: type
+    kind: generic_type
+    has:
+      field: type
+      regex: '^(?:(?:::)?(?:std|core)::option::)?Option$'
+  not:
+    all:
+      - follows:
+          kind: attribute_item
+          regex: 'serde\([^)]*skip_serializing_if\s*=\s*"Option::is_none"'
+          stopBy:
+            not:
+              any:
+                - kind: attribute_item
+                - kind: line_comment
+                - kind: block_comment
+      - any:
+          - follows:
+              kind: attribute_item
+              regex: 'serde\((?:[^)]*,)?\s*default(?:\s*=|\s*,|\s*\))'
+              stopBy:
+                not:
+                  any:
+                    - kind: attribute_item
+                    - kind: line_comment
+                    - kind: block_comment
+          - inside:
+              kind: struct_item
+              stopBy: end
+              follows:
+                kind: attribute_item
+                regex: 'serde\((?:[^)]*,)?\s*default(?:\s*=|\s*,|\s*\))'
+                stopBy:
+                  not:
+                    any:
+                      - kind: attribute_item
+                      - kind: line_comment
+                      - kind: block_comment
+message: "Los campos Option<T> en entidades serializables de models/ requieren default y skip_serializing_if = \"Option::is_none\"."
+note: "Añade #[serde(default, skip_serializing_if = \"Option::is_none\")] al campo para evitar persistir nulls en MongoDB y tolerar documentos con campos ausentes."
+---
+id: models-no-clock-now
+language: Rust
+severity: error
+files:
+  - "service/src/models/**/*.rs"
+rule:
+  not:
+    matches: in-test-context
+  any:
+    - pattern: UtcDateTime::now()
+    - pattern: engine::UtcDateTime::now()
+    - pattern: OffsetDateTime::now_utc()
+    - pattern: time::OffsetDateTime::now_utc()
+    - pattern: SystemTime::now()
+    - pattern: std::time::SystemTime::now()
+message: "models/ no puede leer el reloj del sistema directamente."
+note: "Inyecta now: UtcDateTime como parámetro desde service/src/services/ hacia los constructores y mutadores de models/ para mantener el dominio puro y determinista."
+---
+id: models-entity-id-rename
+language: Rust
+severity: warning
+files:
+  - "service/src/models/**/*.rs"
+rule:
+  kind: field_declaration
+  inside:
+    matches: is-serde-struct
+    stopBy: end
+  all:
+    - has:
+        field: name
+        regex: '^id$'
+    - has:
+        field: type
+        regex: '(?:^|::)(?:ObjectId|[A-Z][A-Za-z0-9_]*Id|Id)$'
+  not:
+    follows:
+      kind: attribute_item
+      regex: 'serde\([^)]*rename\s*=\s*"_id"'
+      stopBy:
+        not:
+          any:
+            - kind: attribute_item
+            - kind: line_comment
+            - kind: block_comment
+message: "Campo id: *Id / ObjectId sin #[serde(rename = \"_id\")] en struct serializable."
+note: "Si esta struct es una entidad raíz de colección MongoDB, añade #[serde(rename = \"_id\")] para mantener _id uniforme en BSON y JSON. Ignora este aviso solo si es un subdocumento embebido."

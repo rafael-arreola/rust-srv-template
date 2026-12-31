@@ -1,0 +1,161 @@
+id: runtime-no-tokio-spawn
+valid:
+  - |
+    async fn run() {
+        let _ = tokio::try_join!(a(), b());
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        #[tokio::test]
+        async fn spawns_in_test() {
+            let _ = tokio::spawn(async {});
+        }
+    }
+invalid:
+  - |
+    async fn run() {
+        tokio::spawn(async {});
+    }
+  - |
+    async fn run() {
+        tokio::task::spawn(async {});
+    }
+  - |
+    use tokio::spawn;
+  - |
+    use tokio::{time::sleep, task::spawn};
+  - |
+    use tokio::{time::{sleep}, task::{spawn}};
+---
+id: runtime-no-std-env
+valid:
+  - |
+    use engine::env;
+    fn load() {
+        let _ = env::required("MONGO_DB");
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn reads_test_env() {
+            let _ = std::env::var("TEST_VAR");
+        }
+    }
+invalid:
+  - |
+    fn load() {
+        let _ = std::env::var("PORT");
+    }
+  - |
+    use std::env;
+  - |
+    use std::{fmt, env::var_os};
+  - |
+    use std::env::{vars, vars_os};
+---
+id: runtime-no-lint-suppression
+valid:
+  - |
+    #[derive(Debug, Clone)]
+    struct Item;
+  - |
+    #[tracing::instrument(skip_all)]
+    async fn handle() {}
+invalid:
+  - |
+    #[allow(clippy::unwrap_used)]
+    fn bad() {}
+  - |
+    #![allow(dead_code)]
+  - |
+    #[expect(clippy::indexing_slicing)]
+    fn bad() {}
+  - |
+    #![expect(warnings)]
+---
+id: models-only-too-many-arguments-allow
+valid:
+  - |
+    impl Order {
+        #[allow(clippy::too_many_arguments)]
+        pub fn new(a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, h: u32) -> Self {
+            Self
+        }
+    }
+  - |
+    #[derive(Debug, Clone)]
+    pub struct Order;
+invalid:
+  - |
+    #[allow(clippy::unwrap_used)]
+    pub fn bad() {}
+  - |
+    #![allow(clippy::too_many_arguments)]
+  - |
+    #[allow(clippy::too_many_arguments)]
+    pub struct NotAFunction;
+  - |
+    #[expect(clippy::too_many_arguments)]
+    pub fn bad() {}
+---
+id: runtime-no-debug-on-secrets
+valid:
+  - |
+    pub struct Env {
+        pub mongo_url: String,
+        pub carrier_api_key: Option<String>,
+    }
+    impl fmt::Debug for Env {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.debug_struct("Env").finish_non_exhaustive()
+        }
+    }
+  - |
+    #[derive(Debug, Clone)]
+    pub struct User {
+        pub name: String,
+        pub email: String,
+    }
+invalid:
+  - |
+    #[derive(Debug, Clone)]
+    pub struct ClientConfig {
+        pub base_url: String,
+        pub api_key: String,
+    }
+  - |
+    #[derive(Debug)]
+    pub struct Credentials {
+        pub webhook_secret: String,
+    }
+  - |
+    #[derive(Clone, Debug)]
+    pub struct Env {
+        pub mongo_url: String,
+    }
+---
+id: obs-async-fn-instrument
+valid:
+  - |
+    #[tracing::instrument(skip_all)]
+    pub async fn find_active(&self) {}
+  - |
+    #[tracing::instrument(skip_all, fields(%id))]
+    async fn get_user(id: UserId) {}
+  - |
+    #[cfg(test)]
+    mod tests {
+        #[tokio::test]
+        async fn test_something() {}
+    }
+invalid:
+  - |
+    pub async fn find_active(&self) {}
+  - |
+    #[tracing::instrument]
+    async fn get_user() {}
+  - |
+    #[tracing::instrument(skip(self))]
+    async fn list_users(&self) {}

@@ -4,40 +4,38 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-default = ["auth", "mongo"]
-auth = ["dep:async-trait", "dep:jsonwebtoken"]
+default = ["mongo"]
 mongo = ["dep:bson", "dep:futures", "dep:mongodb"]
-redis = ["dep:redis"]
-uuid = ["dep:uuid"]
-multipart = ["axum/multipart", "dep:axum_typed_multipart"]
-testing = []
+auth = ["dep:jsonwebtoken"]
+gcp-trace = [
+  "dep:opentelemetry",
+  "dep:opentelemetry_sdk",
+  "dep:opentelemetry-gcloud-trace",
+  "dep:tracing-opentelemetry",
+  "dep:reqwest-tracing",
+]
 
 [dependencies]
-async-trait = { workspace = true, optional = true }
 axum.workspace = true
-axum_typed_multipart = { workspace = true, optional = true }
 bson = { workspace = true, optional = true }
 dotenvy.workspace = true
 futures = { workspace = true, optional = true }
 jsonwebtoken = { workspace = true, optional = true }
 mongodb = { workspace = true, optional = true }
-opentelemetry.workspace = true
-opentelemetry-gcloud-trace.workspace = true
-opentelemetry_sdk.workspace = true
-redis = { workspace = true, optional = true }
+opentelemetry = { workspace = true, optional = true }
+opentelemetry-gcloud-trace = { workspace = true, optional = true }
+opentelemetry_sdk = { workspace = true, optional = true }
 reqwest.workspace = true
 reqwest-middleware.workspace = true
-reqwest-tracing.workspace = true
+reqwest-tracing = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
-tracing-opentelemetry.workspace = true
+tracing-opentelemetry = { workspace = true, optional = true }
 tracing-subscriber.workspace = true
-uuid = { workspace = true, optional = true }
 validator.workspace = true
 
 [dev-dependencies]

@@ -1,0 +1,23 @@
+id: is-serde-struct
+language: Rust
+rule:
+  kind: struct_item
+  all:
+    - follows:
+        kind: attribute_item
+        regex: 'derive\([^)]*\bSerialize\b'
+        stopBy:
+          not:
+            any:
+              - kind: attribute_item
+              - kind: line_comment
+              - kind: block_comment
+    - follows:
+        kind: attribute_item
+        regex: 'derive\([^)]*\bDeserialize\b'
+        stopBy:
+          not:
+            any:
+              - kind: attribute_item
+              - kind: line_comment
+              - kind: block_comment

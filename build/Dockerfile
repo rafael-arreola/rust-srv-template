@@ -1,10 +1,6 @@
-####################################################################################################
-## Builder Stage - caches external dependencies and compiles the release binary
-####################################################################################################
-# La versión del toolchain está clavada y coincide con rust-toolchain.toml:
-# `rust:bookworm` resolvería a la última stable y una release nueva podría romper
-# el deploy sin que ningún commit haya cambiado.
-FROM rust:1.98.1-bookworm AS builder
+# Builder stage: caches external dependencies and compiles the release binary
+# Sigue la última versión `stable` publicada, en línea con rust-toolchain.toml.
+FROM rust:bookworm AS builder
 WORKDIR /app
 
 # Install LLD linker and cmake (used by aws-lc-sys on non-prebuilt targets)
@@ -15,7 +11,6 @@ RUN update-ca-certificates && \
 
 ENV RUSTFLAGS="-C link-arg=-fuse-ld=lld"
 ENV CARGO_HTTP_MULTIPLEXING=false
-ENV CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse
 
 # Dependency cache layer: compiles only external crates from manifests + dummy sources
 COPY Cargo.toml Cargo.lock ./
@@ -37,9 +32,7 @@ COPY engine/src engine/src
 COPY service/src service/src
 RUN cargo build --release -p service
 
-####################################################################################################
-## Final image Stage
-####################################################################################################
+# Final image stage
 FROM gcr.io/distroless/cc-debian12
 WORKDIR /app
 

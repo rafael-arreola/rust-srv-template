@@ -1,0 +1,102 @@
+id: http-auth-layer-before-guard
+language: Rust
+severity: error
+files:
+  - "service/src/app.rs"
+  - "service/src/routes.rs"
+  - "service/src/http/**/*.rs"
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: field_expression
+    all:
+      - has:
+          field: field
+          regex: '^(guard|require)$'
+      - has:
+          field: value
+          stopBy: end
+          kind: field_expression
+          has:
+            field: field
+            regex: '^with_(bearer|relay|header|task)_auth$'
+message: "Orden de capas Axum invertido: .guard(...)/.require(...) está encadenado después de .with_*_auth(...)."
+note: "En Axum la última capa encadenada corre primero. Coloca .guard(...)/.require(...) dentro y encadena .with_bearer_auth/.with_relay_auth/.with_header_auth/.with_task_auth al final."
+---
+id: http-no-flatten-on-query
+language: Rust
+severity: error
+files:
+  - "service/src/http/**/*.rs"
+rule:
+  kind: field_declaration
+  follows:
+    kind: attribute_item
+    regex: 'serde\([^)]*\bflatten\b'
+    stopBy:
+      not:
+        any:
+          - kind: attribute_item
+          - kind: line_comment
+          - kind: block_comment
+  any:
+    - has:
+        field: type
+        regex: '\bPaginationQuery\b'
+    - inside:
+        kind: struct_item
+        stopBy: end
+        has:
+          field: name
+          regex: 'Query$'
+message: "No uses #[serde(flatten)] sobre PaginationQuery ni dentro de structs *Query."
+note: "serde_urlencoded falla al deserializar campos numéricos aplanados. Extrae ValidatedQuery(pagination): ValidatedQuery<PaginationQuery> y ValidatedQuery(filter): ValidatedQuery<MiFiltroQuery> como parámetros separados en el mismo handler."
+---
+id: http-no-legacy-route-syntax
+language: Rust
+severity: error
+files:
+  - "service/src/app.rs"
+  - "service/src/routes.rs"
+  - "service/src/http/**/*.rs"
+rule:
+  kind: string_literal
+  regex: '^"[^"]*/(?::|\*)[A-Za-z_]'
+  inside:
+    kind: arguments
+    inside:
+      kind: call_expression
+      has:
+        field: function
+        kind: field_expression
+        has:
+          field: field
+          regex: '^(route|nest)$'
+message: "Sintaxis de ruta legacy de Axum 0.7 (:id / *path) incompatible con Axum 0.8."
+note: "Usa la sintaxis de llaves de Axum 0.8: \"{id}\" para parámetros y \"{*path}\" para wildcards."
+---
+id: http-resource-no-deserialize
+language: Rust
+severity: error
+files:
+  - "service/src/http/**/*.rs"
+rule:
+  any:
+    - kind: struct_item
+    - kind: enum_item
+  all:
+    - has:
+        field: name
+        regex: 'Resource$'
+    - follows:
+        kind: attribute_item
+        regex: 'derive\([^)]*\bDeserialize\b'
+        stopBy:
+          not:
+            any:
+              - kind: attribute_item
+              - kind: line_comment
+              - kind: block_comment
+message: "Los tipos *Resource de salida HTTP no deben derivar Deserialize."
+note: "Declara los *Resource únicamente con Serialize. Para entradas JSON usa un *Request o *Query separado con Deserialize + Validate."
