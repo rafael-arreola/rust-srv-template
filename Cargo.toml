@@ -21,11 +21,13 @@ mongodb = { version = "3.11", default-features = false, features = [
     "rustls-tls-aws-lc",
     "dns-resolver",
 ] }
-opentelemetry = "0.33"
-opentelemetry-gcloud-trace = { version = "0.31", default-features = false, features = [
+# OpenTelemetry se queda en 0.32: `reqwest-tracing` 0.7.1 no soporta 0.33 y, con versiones
+# mezcladas, las llamadas salientes pierden el header `traceparent`.
+opentelemetry = "0.32"
+opentelemetry-gcloud-trace = { version = "0.27", default-features = false, features = [
     "tls-webpki-roots",
 ] }
-opentelemetry_sdk = "0.33"
+opentelemetry_sdk = "0.32"
 reqwest = { version = "0.13", default-features = false, features = [
     "http2",
     "json",
@@ -55,7 +57,7 @@ tower-http = { version = "0.7", features = [
     "decompression-gzip",
 ] }
 tracing = "0.1"
-tracing-opentelemetry = "0.34"
+tracing-opentelemetry = "0.33"
 tracing-subscriber = { version = "0.3", features = [
     "json",
     "fmt",

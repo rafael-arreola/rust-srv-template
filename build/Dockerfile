@@ -30,7 +30,10 @@ RUN mkdir -p engine/src service/src && \
 # Source build layer
 COPY engine/src engine/src
 COPY service/src service/src
-RUN cargo build --release -p service
+# `COPY` conserva la fecha original de los archivos. Sin `touch`, cargo da por vigentes los
+# artefactos de las fuentes vacías de la capa anterior y no compila el código real.
+RUN find engine/src service/src -name '*.rs' -exec touch {} + && \
+    cargo build --release -p service
 
 # Final image stage
 FROM gcr.io/distroless/cc-debian12
